@@ -1,12 +1,21 @@
 """Paper trading against the single shared portfolio."""
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 from datetime import datetime
+import pytz
 
 from app.models.position import Position
 from app.models.portfolio import Portfolio
 from app.models.signal import SignalHistory
 from app.config import settings
+from app.services.exit_logic import (
+    build_price_map,
+    is_eod_squareoff_window,
+    last_close,
+    resolve_exit,
+)
+
+IST = pytz.timezone("Asia/Kolkata")
 
 PORTFOLIO_ID = 1  # single-tenant app — always this row
 
@@ -109,15 +118,110 @@ async def close_position(db: AsyncSession, position: Position, exit_price: float
     return position
 
 
-async def check_open_positions_against_price(db: AsyncSession, symbol: str, current_price: float) -> list[Position]:
-    """Called during each scan cycle — auto-closes open positions that hit
-    their target or stop-loss at the freshly-fetched price."""
-    result = await db.execute(select(Position).where(Position.symbol == symbol, Position.status == "OPEN"))
-    positions = result.scalars().all()
-    closed = []
-    for pos in positions:
-        if current_price >= pos.target:
-            closed.append(await close_position(db, pos, current_price, "TARGET_HIT"))
-        elif current_price <= pos.stop_loss:
-            closed.append(await close_position(db, pos, current_price, "SL_HIT"))
+async def _close_position_atomic(db: AsyncSession, position: Position,
+                                 exit_price: float, outcome: str) -> bool:
+    """Closes one position exactly once, however many scans race to do it.
+
+    The guard is a single conditional UPDATE — `WHERE id = ? AND status =
+    'OPEN'`. Under Postgres READ COMMITTED, a second concurrent transaction
+    that blocked on this row re-evaluates the predicate against the committed
+    version, matches nothing, and gets rowcount 0, so it returns False
+    *without* crediting capital again. The portfolio is incremented in the
+    same transaction with SQL-side arithmetic (`available_capital = 
+    available_capital + ?`) rather than an in-Python read-modify-write, so two
+    exits closed by different scans can't lose each other's credit either.
+    """
+    pnl = round((exit_price - position.entry_price) * position.quantity, 2)
+    proceeds = position.quantity * exit_price
+    closed_at = datetime.utcnow()
+
+    result = await db.execute(
+        update(Position)
+        .where(Position.id == position.id, Position.status == "OPEN")
+        .values(exit_price=exit_price, realized_pnl=pnl, status=outcome, closed_at=closed_at)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        return False  # another scan already closed this position
+
+    await db.execute(
+        update(Portfolio)
+        .where(Portfolio.id == PORTFOLIO_ID)
+        .values(
+            available_capital=Portfolio.available_capital + proceeds,
+            total_realized_pnl=Portfolio.total_realized_pnl + pnl,
+            total_trades=Portfolio.total_trades + 1,
+            winning_trades=Portfolio.winning_trades + (1 if pnl > 0 else 0),
+            updated_at=closed_at,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return True
+
+
+async def resolve_open_positions(db: AsyncSession, batch_15m: dict,
+                                 now: datetime | None = None) -> list[dict]:
+    """Called on each scan cycle with that cycle's freshly-fetched 15m data.
+
+    Drives off the OPEN positions in the database (not off the watchlist or
+    the signals from this scan), so a position can never be forgotten just
+    because its symbol stopped appearing in a scan result. For each one:
+
+      * target/stop-loss are checked intra-candle against high/low and
+        filled at the exact level (see services/exit_logic.py — same rules
+        as the backtester's _simulate_exit, except that live ties go to the
+        stop-loss, the conservative assumption);
+      * in the 15:15-15:29 IST band, anything still open is squared off at
+        the latest candle's close, so no overnight gap can distort paper P&L.
+
+    Must only be called inside market hours on fresh prices — scanner.py's
+    is_market_open() guard is what enforces that.
+    """
+    now = now or datetime.now(IST)
+
+    result = await db.execute(select(Position).where(Position.status == "OPEN"))
+    open_positions = result.scalars().all()
+    if not open_positions:
+        return []
+
+    # Only parse candles for symbols that actually have an open position —
+    # the scan batch holds ~140 symbols and this runs on every cycle.
+    wanted = {p.symbol for p in open_positions}
+    prices = build_price_map({s: batch_15m[s] for s in wanted if s in batch_15m})
+    if not prices:
+        return []
+
+    eod = is_eod_squareoff_window(now)
+    closed: list[dict] = []
+
+    for position in open_positions:
+        candles = prices.get(position.symbol)
+        if not candles:
+            continue  # no fresh data for this symbol this cycle — try next scan
+
+        hit = resolve_exit(candles, position.opened_at, position.target, position.stop_loss)
+        if hit:
+            outcome, exit_price, _exit_ts = hit
+        elif eod:
+            tail = last_close(candles)
+            if tail is None:
+                continue
+            exit_price = tail[0]
+            outcome = "EOD_EXIT"
+        else:
+            continue
+
+        if not await _close_position_atomic(db, position, exit_price, outcome):
+            continue  # already closed by a concurrent scan
+
+        closed.append({
+            "id": position.id,
+            "symbol": position.symbol,
+            "quantity": position.quantity,
+            "exit_price": exit_price,
+            "outcome": outcome,
+            "realized_pnl": round((exit_price - position.entry_price) * position.quantity, 2),
+        })
+
     return closed

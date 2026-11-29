@@ -5,6 +5,7 @@ diagnostic breakdown — not just the ones that qualify — so the dashboard
 can show exactly why each symbol did or didn't produce a signal.
 """
 import asyncio
+import logging
 from datetime import datetime
 import pytz
 
@@ -19,11 +20,14 @@ from app.services.market_analysis import classify_market_regime
 from app.services.mtf_engine import check_mtf_confirmation
 from app.services.indicators import chart_result_to_df, add_indicators
 from app.services.sector_map import get_sector_proxy
+from app.services.paper_trading import resolve_open_positions
+from app.services.shadow_ledger import log_shadow_signals, resolve_shadow_entries
 from app.core.websocket_manager import manager as ws_manager
 from app.models.signal import SignalHistory
 from app.db.session import AsyncSessionLocal
 
 IST = pytz.timezone("Asia/Kolkata")
+logger = logging.getLogger("nse_platform.scanner")
 
 _latest_scan_cache: dict = {
     "scan_timestamp": None,
@@ -59,12 +63,28 @@ def get_market_status() -> dict:
 
 
 async def run_full_scan() -> dict:
+    scan_now = datetime.now(IST)
+
+    # Market-hours guard: an external cron drives this deployment, so triggers
+    # arrive outside 09:15-15:30 IST (and all weekend). Fetching ~140 Yahoo
+    # quotes for a scan that cannot produce a signal is pure waste — and it
+    # risked closing positions on stale prices. Bail out before any HTTP call
+    # and serve the last real scan instead.
+    if not is_market_open(scan_now):
+        return _market_closed_scan_result(scan_now)
+
     stocks = settings.STOCK_WATCHLIST
     etfs = settings.ETF_WATCHLIST
     all_symbols = stocks + etfs
 
     batch = await fetch_full_scan_data(all_symbols, settings.NIFTY_INDEX_SYMBOL)
     market_regime = get_market_regime(batch["nifty"])
+
+    # Auto-exit pass: this cycle's candles resolve any OPEN paper position and
+    # any OPEN shadow-ledger entry that hit its target or stop-loss, plus the
+    # 15:15-15:29 end-of-day square-off. Runs before signal evaluation so the
+    # dashboard and the ledger reflect exits as of this scan's prices.
+    await _resolve_intraday_exits(batch["15m"], scan_now)
 
     # Phase 2: richer regime classification (TRENDING_UP/DOWN, SIDEWAYS,
     # HIGH_VOLATILITY), computed once from the SAME Nifty data already
@@ -142,6 +162,11 @@ async def run_full_scan() -> dict:
         for sig in qualifying_signals:
             await ws_manager.broadcast({"type": "new_signal", "data": sig})
 
+    # Shadow ledger: record every qualifying signal (institutional AND
+    # developing) independently of whether anyone opens a paper position — see
+    # services/shadow_ledger.py. Uses the persisted signal id when there is one.
+    await _log_shadow_scan(qualifying_signals + developing_signals)
+
     global _latest_scan_cache, _latest_diagnostics_cache
     _latest_scan_cache = scan_result
     _latest_diagnostics_cache = {
@@ -151,6 +176,68 @@ async def run_full_scan() -> dict:
         "diagnostics": [d.to_dict() for d in diagnostics],
     }
     return scan_result
+
+
+def _market_closed_scan_result(now: datetime) -> dict:
+    """Returned when the scan is skipped because the market is shut.
+
+    Reuses the last real scan if there is one, so /api/signals/scan-now and the
+    dashboard keep showing the most recent session instead of blanking out.
+    """
+    cached = _latest_scan_cache
+    if cached.get("scan_timestamp"):
+        return {**cached, "market_closed": True}
+    return {
+        "scan_timestamp": now,
+        "market_regime": "UNKNOWN",
+        "total_scanned": 0,
+        "signals": [],
+        "developing_signals": [],
+        "market_closed": True,
+    }
+
+
+async def _resolve_intraday_exits(batch_15m: dict, now: datetime) -> None:
+    """Paper-position and shadow-ledger auto-exits for this scan cycle.
+
+    Wrapped so a failure here can never abort the scan itself (and never
+    leaves a half-written exit): each close is its own committed transaction
+    in paper_trading/shadow_ledger, so an exception just means the remaining
+    positions are retried on the next cycle.
+    """
+    try:
+        async with AsyncSessionLocal() as session:  # type: AsyncSession
+            closed_positions = await resolve_open_positions(session, batch_15m, now)
+            closed_entries = await resolve_shadow_entries(session, batch_15m, now)
+    except Exception:
+        logger.exception("Intraday auto-exit pass failed; will retry next scan cycle")
+        return
+
+    for pos in closed_positions:
+        logger.info(
+            "Auto-closed position %s %s (%s) at %.2f, pnl %.2f",
+            pos["id"], pos["symbol"], pos["outcome"], pos["exit_price"], pos["realized_pnl"],
+        )
+    if closed_positions or closed_entries:
+        logger.info(
+            "Auto-exit pass: %d position(s), %d shadow entry(ies) closed",
+            len(closed_positions), len(closed_entries),
+        )
+
+
+async def _log_shadow_scan(signals: list[dict]) -> None:
+    """Writes this scan's qualifying signals into the shadow ledger.
+
+    Ledger writes are observational — a failure is logged and dropped rather
+    than failing the scan, since no user-visible state depends on them.
+    """
+    if not signals:
+        return
+    try:
+        async with AsyncSessionLocal() as session:  # type: AsyncSession
+            await log_shadow_signals(session, signals)
+    except Exception:
+        logger.exception("Shadow ledger write failed for %d signal(s)", len(signals))
 
 
 def _lookup_sector_raw(symbol: str, results_15m: dict) -> dict | None:

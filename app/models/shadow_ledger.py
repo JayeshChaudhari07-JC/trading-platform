@@ -6,12 +6,14 @@ tiers, entirely separate from the user's visible paper-trading portfolio
 (app/models/position.py) so it never spends real virtual capital or
 interferes with anything the user sees on the dashboard.
 
-This model is new in this rebuild. The mechanism that POPULATES it (a
-background process that watches live signals and auto-records outcomes)
-is NOT yet built — that's later Phase work, scoped and confirmed with the
-user before implementation, per the "one phase at a time" rule. This file
-only adds the schema so the shape is settled and stable before any writer
-depends on it.
+Rows are written by services/shadow_ledger.py: every qualifying signal from
+scanner.run_full_scan() is logged here (institutional and developing alike)
+and then resolved to CLOSED by the same intra-candle target/stop-loss logic
+the visible portfolio uses (services/exit_logic.py), including the
+15:15-15:29 IST end-of-day square-off. Nothing in that path touches
+Position or Portfolio, so the ledger never spends virtual capital. The
+failure_reason / screenshot_ref columns remain reserved for the later
+False Signal Analyzer phase.
 """
 from sqlalchemy import String, Float, DateTime, Integer, JSON, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column

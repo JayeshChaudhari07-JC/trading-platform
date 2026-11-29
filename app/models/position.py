@@ -18,7 +18,7 @@ class Position(Base):
     target: Mapped[float] = mapped_column(Float, nullable=False)
 
     status: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)
-    # OPEN | TARGET_HIT | SL_HIT | MANUALLY_CLOSED
+    # OPEN | TARGET_HIT | SL_HIT | EOD_EXIT | MANUALLY_CLOSED
 
     exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
