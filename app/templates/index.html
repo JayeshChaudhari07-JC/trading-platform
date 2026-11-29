@@ -3,550 +3,799 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Signal Deck · NSE Intraday Stocks &amp; ETFs</title>
+<title>Signal Deck · NSE Intraday Terminal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+  /* ==========================================================================
+     Design tokens — a deliberately flat, high-contrast trading terminal.
+     Chrome is neutral slate; colour is reserved for market state and P&L.
+     ========================================================================== */
   :root {
-    /* ---- Institutional slate terminal palette ---- */
-    --base: #0B0F19;
-    --surface: #1E293B;
-    --surface2: #263449;
-    --surface3: #2F3E56;
-    --hairline: #334155;
-    --hairline-soft: #2A3648;
-    --cyan: #22D3EE;
-    --cyan-dim: #0E5A69;
-    --amber: #FBBF24;
-    --amber-dim: #7A5A0E;
-    --emerald: #34D399;
-    --emerald-dim: #146B4D;
-    --rose: #FB7185;
-    --rose-dim: #7A2536;
-    --ink: #E8EEF7;
-    --muted: #93A1B8;
-    --faint: #5B6B85;
+    color-scheme: dark;
+
+    --bg: #0A0E14;
+    --surface: #11161F;
+    --surface-2: #161C26;
+    --surface-3: #1C2432;
+    --line: #232B38;
+    --line-soft: #1B222D;
+
+    --text: #E6EDF7;
+    --muted: #94A3B8;
+    --faint: #64748B;
+
+    --accent: #38BDF8;
+    --accent-dim: #0C4A6E;
+    --green: #22C55E;
+    --green-dim: #14532D;
+    --red: #F43F5E;
+    --red-dim: #7F1D2D;
+    --amber: #F59E0B;
+    --amber-dim: #78350F;
+
     --radius: 10px;
+    --radius-sm: 7px;
+    --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
   body {
-    background: var(--base);
-    background-image:
-      radial-gradient(circle at 15% 0%, rgba(34,211,238,0.05) 0%, transparent 45%),
-      radial-gradient(circle at 85% 8%, rgba(52,211,153,0.04) 0%, transparent 40%);
-    color: var(--ink);
+    background: var(--bg);
+    color: var(--text);
     font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
+    font-size: 13px;
   }
-  .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
-  .display { font-family: 'Space Grotesk', sans-serif; }
-
   a { color: inherit; }
   button { font-family: inherit; cursor: pointer; }
-  ::-webkit-scrollbar { height: 8px; width: 8px; }
-  ::-webkit-scrollbar-thumb { background: var(--surface3); border-radius: 999px; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Every number in the UI is monospaced and tabular, so ticking prices and
+     P&L never reflow their columns. */
+  .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .num { text-align: right; }
+  .pos { color: var(--green); }
+  .neg { color: var(--red); }
+  .flat { color: var(--muted); }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+
+  ::-webkit-scrollbar { height: 9px; width: 9px; }
+  ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: #2A3446; }
   ::-webkit-scrollbar-track { background: transparent; }
 
-  /* ---------- Ticker bar (top nav) ---------- */
-  .ticker-bar {
+  /* ============================ Top bar ============================ */
+  .topbar {
     position: sticky; top: 0; z-index: 40;
-    background: linear-gradient(180deg, #0D1424 0%, #0A0E19 100%);
-    border-bottom: 1px solid var(--hairline);
-    padding: 9px 22px;
-    display: flex; align-items: center; gap: 22px;
-    overflow-x: auto;
-    font-size: 12px;
-    backdrop-filter: blur(6px);
+    background: rgba(10, 14, 20, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
   }
-  .ticker-item { display: flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--muted); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-  .dot.open { background: var(--emerald); box-shadow: 0 0 9px var(--emerald); }
-  .dot.closed { background: var(--rose); box-shadow: 0 0 9px var(--rose); }
-  .dot.window { background: var(--cyan); box-shadow: 0 0 9px var(--cyan); }
-  .pill {
-    padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 10.5px;
-    letter-spacing: 0.04em; font-family: 'IBM Plex Mono', monospace;
+  .topbar-inner {
+    max-width: 1560px; margin: 0 auto; padding: 10px 20px;
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
   }
-  .pill.bullish { background: rgba(52,211,153,0.14); color: var(--emerald); border: 1px solid var(--emerald-dim); box-shadow: 0 0 10px rgba(52,211,153,0.12); }
-  .pill.bearish { background: rgba(251,113,133,0.14); color: var(--rose); border: 1px solid var(--rose-dim); box-shadow: 0 0 10px rgba(251,113,133,0.12); }
-  .pill.unknown { background: rgba(147,161,184,0.08); color: var(--muted); border: 1px solid var(--hairline); }
-
-  /* ---------- Signature: radar sweep ---------- */
-  .radar {
-    position: relative; width: 20px; height: 20px; flex-shrink: 0;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(34,211,238,0.08) 0%, transparent 70%);
-  }
-  .radar::before {
-    content: ""; position: absolute; inset: 0; border-radius: 50%;
-    background: conic-gradient(from 0deg, transparent 0deg, var(--cyan) 18deg, transparent 45deg);
-    animation: sweep 2.4s linear infinite;
-    opacity: 0.85;
-  }
-  .radar::after {
-    content: ""; position: absolute; top: 50%; left: 50%; width: 5px; height: 5px;
-    background: var(--cyan); border-radius: 50%; transform: translate(-50%, -50%);
-    box-shadow: 0 0 6px var(--cyan);
-  }
-  @keyframes sweep { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) {
-    .radar::before { animation: none; }
-  }
-
-  /* ---------- Header ---------- */
-  header.app-header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 22px 24px 6px;
-    max-width: 1440px; margin: 0 auto;
-  }
-  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .brand-mark {
-    width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0;
-    background: linear-gradient(135deg, rgba(34,211,238,0.18), rgba(52,211,153,0.10));
-    border: 1px solid var(--cyan-dim);
-    display: flex; align-items: center; justify-content: center;
-    font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 14px; color: var(--cyan);
+    width: 30px; height: 30px; flex-shrink: 0; border-radius: 7px;
+    display: grid; place-items: center;
+    background: var(--surface-2); border: 1px solid var(--line);
+    color: var(--accent); font-weight: 700; font-size: 12px; letter-spacing: 0.02em;
   }
-  .brand h1 { margin: 0; font-size: 21px; letter-spacing: -0.01em; }
-  .brand p { margin: 2px 0 0; color: var(--faint); font-size: 12px; }
-  .header-actions { display: flex; gap: 10px; }
+  .brand-text { min-width: 0; }
+  .brand-text h1 {
+    margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .brand-text p {
+    margin: 1px 0 0; font-size: 10.5px; color: var(--faint);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .topbar-meta {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-left: auto;
+  }
+  .topbar-actions { display: flex; align-items: center; gap: 8px; }
+
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+    letter-spacing: 0.06em; text-transform: uppercase;
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--muted);
+    white-space: nowrap;
+  }
+  .status-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .status-badge.is-open { color: var(--green); border-color: var(--green-dim); background: rgba(34, 197, 94, 0.1); }
+  .status-badge.is-closed { color: var(--red); border-color: var(--red-dim); background: rgba(244, 63, 94, 0.1); }
+  .status-badge.is-open .dot { box-shadow: 0 0 7px rgba(34, 197, 94, 0.8); }
+
+  .meta-item {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--muted); white-space: nowrap;
+  }
+  .meta-item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+  .meta-item .dot.on { background: var(--accent); box-shadow: 0 0 7px rgba(56, 189, 248, 0.7); }
+  .meta-sep { color: var(--line); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px;
+    font-family: var(--mono); font-size: 10px; font-weight: 600;
+    letter-spacing: 0.05em; text-transform: uppercase;
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--faint);
+    white-space: nowrap;
+  }
+  .pill.bullish, .pill.regime-trending-up { color: var(--green); border-color: var(--green-dim); background: rgba(34, 197, 94, 0.1); }
+  .pill.bearish, .pill.regime-trending-down { color: var(--red); border-color: var(--red-dim); background: rgba(244, 63, 94, 0.1); }
+  .pill.regime-sideways { color: var(--muted); }
+  .pill.regime-high-volatility { color: var(--amber); border-color: var(--amber-dim); background: rgba(245, 158, 11, 0.1); }
+
   .btn {
-    border: 1px solid var(--hairline); background: var(--surface);
-    color: var(--muted); border-radius: 8px; padding: 9px 15px;
-    font-size: 12.5px; font-weight: 500; transition: all 0.15s ease;
+    border: 1px solid var(--line); background: var(--surface-2);
+    color: var(--muted); border-radius: var(--radius-sm);
+    padding: 7px 13px; font-size: 12px; font-weight: 500;
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    white-space: nowrap; min-height: 34px;
   }
-  .btn:hover { border-color: var(--cyan-dim); color: var(--cyan); }
+  .btn:hover { border-color: var(--accent-dim); color: var(--text); background: var(--surface-3); }
   .btn:disabled { opacity: 0.5; cursor: default; }
   .btn.primary {
-    background: linear-gradient(135deg, var(--cyan) 0%, #0891B2 100%);
-    color: #04141A; border: none; font-weight: 700;
-    box-shadow: 0 0 18px rgba(34,211,238,0.28);
+    background: var(--accent); border-color: var(--accent); color: #04141A;
+    font-weight: 700;
   }
-  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.primary:hover { background: #5CC9FA; border-color: #5CC9FA; color: #04141A; }
+  .btn.ghost { background: transparent; }
 
-  /* ---------- Metrics bar ---------- */
-  .metrics-bar {
-    max-width: 1440px; margin: 14px auto 0; padding: 0 24px;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
-  }
-  .metric-card {
-    background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius);
-    padding: 13px 16px; border-left: 3px solid var(--cyan-dim);
-    display: flex; flex-direction: column; gap: 3px;
-  }
-  .metric-card.accent-emerald { border-left-color: var(--emerald-dim); }
-  .metric-card.accent-amber { border-left-color: var(--amber-dim); }
-  .metric-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); font-weight: 600; }
-  .metric-value { font-family: 'IBM Plex Mono', monospace; font-size: 26px; font-weight: 700; line-height: 1.1; }
-  .metric-value-row { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
-  .metric-value-sm { font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
-  .metric-sub { font-size: 10.5px; color: var(--faint); margin-top: 1px; }
-
-  @media (max-width: 880px) {
-    .metrics-bar { grid-template-columns: repeat(2, 1fr); }
+  /* ============================ Shell ============================ */
+  .shell {
+    max-width: 1560px; margin: 0 auto; padding: 18px 20px 48px;
   }
 
-  /* ---------- Layout ---------- */
-  main {
-    max-width: 1440px; margin: 0 auto; padding: 18px 24px 60px;
-    display: grid; grid-template-columns: 1fr 380px; gap: 22px;
+  /* ============================ KPI strip ============================ */
+  .kpis {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    margin-bottom: 18px;
   }
-  section.feed-col { min-width: 0; }
-  aside.side-col { display: flex; flex-direction: column; gap: 18px; }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 12px 14px; min-width: 0;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .kpi-label {
+    font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--faint);
+    display: flex; align-items: center; gap: 5px;
+  }
+  .kpi-value {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 21px; font-weight: 600; line-height: 1.15;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .kpi-foot { font-size: 10.5px; color: var(--faint); }
 
-  .rule-strip {
-    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;
+  /* ============================ Tabs ============================ */
+  .tabs {
+    display: flex; gap: 2px; align-items: stretch;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 16px;
+    overflow-x: auto; scrollbar-width: none;
   }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    appearance: none; background: none; border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--faint); font-size: 12px; font-weight: 500;
+    padding: 9px 13px 10px; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 7px;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .tab:hover { color: var(--muted); }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab .tab-count {
+    font-family: var(--mono); font-size: 10px; font-weight: 600;
+    background: var(--surface-3); color: var(--muted);
+    border-radius: 999px; padding: 1px 6px; min-width: 18px; text-align: center;
+  }
+  .tab[aria-selected="true"] .tab-count { background: var(--accent-dim); color: #BAE6FD; }
+
+  .pane { display: none; }
+  .pane.is-active { display: block; }
+
+  /* ============================ Section headers ============================ */
+  .section-head {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; margin-bottom: 10px;
+  }
+  .section-head h2 {
+    margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.02em;
+  }
+  .section-head p { margin: 3px 0 0; font-size: 11px; color: var(--faint); }
+  .section-meta { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+  /* ============================ Tables ============================ */
+  .tbl-wrap {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius); overflow: auto;
+    max-height: 70vh;
+  }
+  table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+  table.tbl thead th {
+    position: sticky; top: 0; z-index: 3;
+    background: var(--surface-2);
+    text-align: left; font-size: 9.5px; font-weight: 600;
+    letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint);
+    padding: 9px 14px; border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  table.tbl thead th.num { text-align: right; }
+  table.tbl tbody td {
+    padding: 9px 14px; border-top: 1px solid var(--line-soft);
+    vertical-align: middle; white-space: nowrap;
+  }
+  table.tbl tbody tr:hover td { background: var(--surface-2); }
+  table.tbl tbody tr:first-child td { border-top: none; }
+  table.tbl .sym { font-weight: 600; letter-spacing: 0.01em; }
+  table.tbl .sub { color: var(--faint); font-size: 10.5px; font-family: var(--mono); }
+
+  /* Keep the symbol column visible while scrolling wide tables sideways. */
+  .tbl-wrap.is-sticky table.tbl thead th:first-child,
+  .tbl-wrap.is-sticky table.tbl tbody td:first-child {
+    position: sticky; left: 0; z-index: 2; background: var(--surface);
+  }
+  .tbl-wrap.is-sticky table.tbl thead th:first-child { z-index: 4; background: var(--surface-2); }
+  .tbl-wrap.is-sticky table.tbl tbody tr:hover td:first-child { background: var(--surface-2); }
+
+  .tbl-empty {
+    text-align: center; color: var(--faint); font-size: 12px; padding: 34px 18px;
+  }
+  .tbl-empty strong { display: block; color: var(--muted); font-weight: 600; margin-bottom: 4px; font-size: 12.5px; }
+
+  /* ============================ Badges ============================ */
+  .tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-family: var(--mono); font-size: 9.5px; font-weight: 600;
+    letter-spacing: 0.05em; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 4px;
+    border: 1px solid var(--line); background: var(--surface-3); color: var(--muted);
+    white-space: nowrap;
+  }
+  .tag.green { color: var(--green); border-color: var(--green-dim); background: rgba(34, 197, 94, 0.1); }
+  .tag.red { color: var(--red); border-color: var(--red-dim); background: rgba(244, 63, 94, 0.1); }
+  .tag.cyan { color: var(--accent); border-color: var(--accent-dim); background: rgba(56, 189, 248, 0.1); }
+  .tag.amber { color: var(--amber); border-color: var(--amber-dim); background: rgba(245, 158, 11, 0.1); }
+
+  .btn-close-pos {
+    background: none; border: 1px solid var(--line); color: var(--muted);
+    border-radius: 6px; padding: 4px 9px; font-size: 11px; font-family: var(--mono);
+  }
+  .btn-close-pos:hover { border-color: var(--red-dim); color: var(--red); }
+  .btn-close-pos:disabled { opacity: 0.45; cursor: default; }
+
+  /* ============================ Signal cards ============================ */
+  .rule-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
   .rule-chip {
-    font-size: 11px; font-family: 'IBM Plex Mono', monospace;
-    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--hairline);
-    color: var(--faint); background: var(--surface);
+    font-size: 10.5px; font-family: var(--mono); color: var(--faint);
+    padding: 4px 9px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--surface);
   }
 
-  .feed-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
-  .feed-heading h2 { font-size: 14.5px; margin: 0; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; }
-  .feed-heading .count { color: var(--faint); font-weight: 400; margin-left: 6px; text-transform: none; letter-spacing: normal; }
-
-  .signal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-
+  .signal-grid {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  }
   .card {
-    background: var(--surface); border: 1px solid var(--hairline); border-left: 3px solid var(--emerald-dim);
-    border-radius: var(--radius);
-    padding: 15px; transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 2px solid var(--green-dim);
+    border-radius: var(--radius); padding: 14px;
+    transition: border-color 0.15s ease, background 0.15s ease;
   }
-  .card:hover { border-color: var(--cyan-dim); border-left-color: var(--cyan); transform: translateY(-1px); box-shadow: 0 8px 20px rgba(0,0,0,0.28); }
+  .card:hover { border-color: var(--line); border-left-color: var(--green); background: #121822; }
+  .card.developing-card { border-left-color: var(--amber-dim); }
+  .card.developing-card:hover { border-left-color: var(--amber); }
 
-  .card-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
-  .symbol-row { display: flex; align-items: center; gap: 7px; }
-  .symbol-row h3 { margin: 0; font-size: 16px; font-family: 'Space Grotesk', sans-serif; }
+  .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+  .symbol-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .symbol-row h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
   .badge {
-    font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em;
-    padding: 2px 6px; border-radius: 5px; font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+    padding: 2px 6px; border-radius: 4px; font-family: var(--mono);
+    border: 1px solid var(--line); color: var(--muted); background: var(--surface-3);
   }
-  .badge.buy { background: rgba(52,211,153,0.16); color: var(--emerald); border: 1px solid var(--emerald-dim); }
-  .badge.etf { background: rgba(251,191,36,0.14); color: var(--amber); border: 1px solid var(--amber-dim); }
-  .badge.stock { background: rgba(34,211,238,0.12); color: var(--cyan); border: 1px solid var(--cyan-dim); }
-  .badge.developing {
-    background: rgba(251,191,36,0.14); color: var(--amber); border: 1px solid var(--amber-dim);
-  }
-  .card.developing-card { border-left-color: var(--amber-dim); border-style: solid; }
-  .card.developing-card:hover { border-color: var(--amber-dim); border-left-color: var(--amber); }
-  .open-btn.developing-btn {
-    background: linear-gradient(135deg, var(--amber) 0%, #B45309 100%);
-    color: #1F1400; box-shadow: 0 0 14px rgba(251,191,36,0.18);
-  }
-  .timestamp { font-size: 10.5px; color: var(--faint); font-family: 'IBM Plex Mono', monospace; margin-top: 3px; }
+  .badge.buy { color: var(--green); border-color: var(--green-dim); background: rgba(34, 197, 94, 0.1); }
+  .badge.etf { color: var(--amber); border-color: var(--amber-dim); background: rgba(245, 158, 11, 0.1); }
+  .badge.stock { color: var(--accent); border-color: var(--accent-dim); background: rgba(56, 189, 248, 0.1); }
+  .badge.developing { color: var(--amber); border-color: var(--amber-dim); background: rgba(245, 158, 11, 0.1); }
+  .timestamp { font-size: 10.5px; color: var(--faint); font-family: var(--mono); margin-top: 3px; }
 
-  .strength-wrap { display: flex; align-items: center; gap: 6px; }
-  .strength-bar { width: 46px; height: 5px; border-radius: 999px; background: var(--hairline); overflow: hidden; }
+  .strength-wrap { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .strength-bar { width: 42px; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
   .strength-fill { height: 100%; border-radius: 999px; }
-  .strength-val { font-size: 11px; font-family: 'IBM Plex Mono', monospace; font-weight: 700; }
+  .strength-val { font-size: 11px; font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 600; }
 
-  .price-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; padding: 9px; background: var(--surface2); border-radius: 8px; }
-  .price-cell .label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); }
-  .price-cell .value { font-family: 'IBM Plex Mono', monospace; font-size: 13.5px; font-weight: 700; margin-top: 2px; }
-  .price-cell.target .value { color: var(--emerald); }
-  .price-cell.sl .value { color: var(--rose); }
+  .price-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px;
+    margin-bottom: 10px; background: var(--line-soft);
+    border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden;
+  }
+  .price-cell { background: var(--surface-2); padding: 8px 10px; }
+  .price-cell .label { font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--faint); }
+  .price-cell .value {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 13px; font-weight: 600; margin-top: 2px;
+  }
+  .price-cell.target .value { color: var(--green); }
+  .price-cell.sl .value { color: var(--red); }
 
   .stats-row {
-    display: flex; flex-wrap: wrap; gap: 8px; font-size: 10.5px; color: var(--muted);
-    font-family: 'IBM Plex Mono', monospace; margin-bottom: 10px;
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    font-size: 10.5px; color: var(--muted);
+    font-family: var(--mono); font-variant-numeric: tabular-nums; margin-bottom: 10px;
   }
-  .stats-row span.sep { color: var(--hairline); }
+  .stats-row .sep { color: var(--line); }
 
-  .rules-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
+  .rules-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+  .rule-tag {
+    font-size: 9.5px; font-family: var(--mono);
+    padding: 2px 6px; border-radius: 4px;
+    background: var(--surface-2); color: var(--muted);
+    border: 1px solid var(--line);
+  }
 
   .confidence-breakdown {
-    display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;
-    margin-bottom: 12px; padding: 10px 8px; background: var(--surface2); border-radius: 8px;
-    border: 1px solid var(--hairline-soft);
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px;
+    margin-bottom: 12px; padding: 9px 8px;
+    background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: 8px;
   }
-  .cb-item { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .cb-item .cb-label { font-size: 8.5px; text-transform: uppercase; color: var(--faint); letter-spacing: 0.03em; }
-  .cb-bar { width: 100%; height: 4px; border-radius: 999px; background: var(--hairline); overflow: hidden; }
-  .cb-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan-dim), var(--cyan)); }
-  .cb-item .cb-value { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; color: var(--ink); font-weight: 600; }
-  .pill.regime-trending-up { background: rgba(52,211,153,0.14); color: var(--emerald); border: 1px solid var(--emerald-dim); }
-  .pill.regime-trending-down { background: rgba(251,113,133,0.14); color: var(--rose); border: 1px solid var(--rose-dim); }
-  .pill.regime-sideways { background: rgba(147,161,184,0.1); color: var(--muted); border: 1px solid var(--hairline); }
-  .pill.regime-high-volatility { background: rgba(251,191,36,0.14); color: var(--amber); border: 1px solid var(--amber-dim); }
-  .rule-tag {
-    font-size: 9.5px; font-family: 'IBM Plex Mono', monospace;
-    padding: 2px 7px; border-radius: 5px; background: var(--surface2);
-    color: var(--muted); border: 1px solid var(--hairline);
-  }
+  .cb-item { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+  .cb-label { font-size: 8px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); }
+  .cb-bar { width: 100%; height: 3px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+  .cb-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+  .cb-value { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 9.5px; color: var(--muted); }
 
   .open-btn {
-    width: 100%; padding: 10px; border-radius: 8px; border: none;
-    background: linear-gradient(135deg, var(--emerald) 0%, #059669 100%);
-    color: #05170F; font-weight: 700; font-size: 12.5px;
-    box-shadow: 0 0 14px rgba(52,211,153,0.2);
+    width: 100%; padding: 9px; border-radius: var(--radius-sm); border: 1px solid var(--green-dim);
+    background: rgba(34, 197, 94, 0.12); color: var(--green);
+    font-weight: 600; font-size: 12px; transition: background 0.15s ease;
   }
-  .open-btn:hover { filter: brightness(1.08); }
-  .open-btn:disabled { opacity: 0.5; filter: none; cursor: default; }
+  .open-btn:hover { background: rgba(34, 197, 94, 0.2); }
+  .open-btn:disabled { opacity: 0.5; cursor: default; }
+  .open-btn.developing-btn { border-color: var(--amber-dim); background: rgba(245, 158, 11, 0.1); color: var(--amber); }
+  .open-btn.developing-btn:hover { background: rgba(245, 158, 11, 0.18); }
 
   .empty-state {
-    grid-column: 1 / -1; background: var(--surface); border: 1px dashed var(--hairline);
-    border-radius: var(--radius); padding: 36px 20px; text-align: center;
+    grid-column: 1 / -1; background: var(--surface);
+    border: 1px dashed var(--line); border-radius: var(--radius);
+    padding: 34px 20px; text-align: center;
   }
-  .empty-state p.title { color: var(--muted); font-size: 14px; margin: 0 0 4px; }
-  .empty-state p.sub { color: var(--faint); font-size: 12px; margin: 0; }
+  .empty-state .title { color: var(--muted); font-size: 13px; margin: 0 0 4px; font-weight: 500; }
+  .empty-state .sub { color: var(--faint); font-size: 11.5px; margin: 0; line-height: 1.55; }
 
-  /* ---------- Diagnostics panel ---------- */
-  .diagnostics-section { grid-column: 1 / -1; margin-top: 22px; }
-  .diag-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
-  .diag-head h2 { font-size: 14.5px; margin: 0; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; }
-  .diag-head p { margin: 3px 0 0; font-size: 11.5px; color: var(--faint); }
-  .diag-filters { display: flex; gap: 6px; }
+  /* ============================ Diagnostics ============================ */
+  .diag-filters { display: flex; gap: 5px; flex-wrap: wrap; }
   .diag-filter {
-    background: none; border: 1px solid var(--hairline); color: var(--faint);
-    font-size: 10.5px; padding: 5px 11px; border-radius: 999px; font-family: 'IBM Plex Mono', monospace;
-    transition: all 0.15s ease;
+    background: var(--surface); border: 1px solid var(--line); color: var(--faint);
+    font-size: 10.5px; padding: 4px 10px; border-radius: 999px;
+    font-family: var(--mono); transition: all 0.15s ease; white-space: nowrap;
   }
-  .diag-filter.active { color: var(--base); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+  .diag-filter:hover { color: var(--muted); }
+  .diag-filter.active { color: #04141A; background: var(--accent); border-color: var(--accent); font-weight: 700; }
 
   .tier-badge {
-    font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; padding: 2px 8px;
-    border-radius: 5px; font-family: 'IBM Plex Mono', monospace; white-space: nowrap;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.04em; padding: 2px 7px;
+    border-radius: 4px; font-family: var(--mono); white-space: nowrap;
+    border: 1px solid var(--line); color: var(--muted); background: var(--surface-3);
   }
-  .tier-badge.institutional { background: rgba(52,211,153,0.16); color: var(--emerald); border: 1px solid var(--emerald-dim); }
-  .tier-badge.developing { background: rgba(251,191,36,0.14); color: var(--amber); border: 1px solid var(--amber-dim); }
-  .tier-badge.weak { background: rgba(147,161,184,0.08); color: var(--faint); border: 1px solid var(--hairline); }
-  .tier-badge.no_data { background: rgba(251,113,133,0.1); color: var(--rose); border: 1px solid var(--rose-dim); }
+  .tier-badge.institutional { color: var(--green); border-color: var(--green-dim); background: rgba(34, 197, 94, 0.1); }
+  .tier-badge.developing { color: var(--amber); border-color: var(--amber-dim); background: rgba(245, 158, 11, 0.1); }
+  .tier-badge.weak { color: var(--faint); }
+  .tier-badge.no_data { color: var(--red); border-color: var(--red-dim); background: rgba(244, 63, 94, 0.1); }
 
-  .diag-table-wrap { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); overflow: hidden; }
-  table.diag-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  table.diag-table th {
-    text-align: left; font-size: 9.5px; text-transform: uppercase; color: var(--faint);
-    letter-spacing: 0.04em; padding: 10px 14px; font-weight: 600; border-bottom: 1px solid var(--hairline);
-    background: var(--surface2);
-  }
-  .diag-row { border-bottom: 1px solid var(--hairline-soft); cursor: pointer; transition: background 0.1s ease; }
-  .diag-row:hover { background: var(--surface2); }
-  .diag-row td { padding: 9px 14px; vertical-align: middle; }
-  .diag-row .sym { font-family: 'Space Grotesk', sans-serif; font-weight: 600; }
-  .rule-dots { display: flex; gap: 4px; }
-  .rule-dot {
-    width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0;
-  }
-  .rule-dot.pass { background: var(--emerald); box-shadow: 0 0 5px rgba(52,211,153,0.5); }
-  .rule-dot.fail { background: var(--rose-dim); }
-  .diag-detail-row td { padding: 0 14px 14px; background: var(--surface2); }
+  .diag-row { cursor: pointer; }
+  .rule-dots { display: flex; gap: 3px; }
+  .rule-dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+  .rule-dot.pass { background: var(--green); }
+  .rule-dot.fail { background: #3A1D26; }
   .diag-detail-row.hidden { display: none; }
-  .detail-rule-line { display: flex; gap: 8px; padding: 5px 0; font-size: 11.5px; border-top: 1px dashed var(--hairline); }
+  .diag-detail-row td { background: var(--surface-2); white-space: normal !important; }
+  .detail-rule-line {
+    display: flex; gap: 10px; padding: 4px 0;
+    font-size: 11px; border-top: 1px solid var(--line-soft);
+  }
   .detail-rule-line:first-child { border-top: none; }
-  .detail-rule-line .rl-status { width: 46px; flex-shrink: 0; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 10px; }
-  .detail-rule-line .rl-status.pass { color: var(--emerald); }
-  .detail-rule-line .rl-status.fail { color: var(--rose); }
-  .detail-rule-line .rl-label { width: 150px; flex-shrink: 0; color: var(--muted); font-size: 11px; }
-  .detail-rule-line .rl-detail { color: var(--faint); font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; }
+  .detail-rule-line .rl-status {
+    width: 44px; flex-shrink: 0; font-family: var(--mono);
+    font-weight: 700; font-size: 9.5px; letter-spacing: 0.04em;
+  }
+  .detail-rule-line .rl-status.pass { color: var(--green); }
+  .detail-rule-line .rl-status.fail { color: var(--red); }
+  .detail-rule-line .rl-label { width: 132px; flex-shrink: 0; color: var(--muted); }
+  .detail-rule-line .rl-detail {
+    color: var(--faint); font-family: var(--mono);
+    font-variant-numeric: tabular-nums; font-size: 10.5px; line-height: 1.5;
+  }
 
-  @media (max-width: 880px) {
-    .rule-dots { flex-wrap: wrap; }
-    .detail-rule-line { flex-direction: column; gap: 2px; }
+  /* ============================ Watchlist ============================ */
+  .sub-tabs { display: inline-flex; gap: 3px; background: var(--surface-2); padding: 3px; border-radius: 8px; border: 1px solid var(--line); }
+  .wtab {
+    background: none; border: 1px solid transparent; color: var(--faint);
+    font-size: 11px; padding: 4px 11px; border-radius: 6px;
+  }
+  .wtab.active { color: var(--text); background: var(--surface-3); border-color: var(--line); font-weight: 600; }
+  .chg.up { color: var(--green); }
+  .chg.down { color: var(--red); }
+
+  /* ============================ Ledger summary ============================ */
+  .ledger-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .ledger-chip {
+    display: inline-flex; align-items: baseline; gap: 6px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 12px; font-size: 11px; color: var(--faint);
+  }
+  .ledger-chip b {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 14px; font-weight: 600; color: var(--text);
+  }
+
+  /* ============================ Toast ============================ */
+  #toastHost {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; gap: 8px; z-index: 60;
+    pointer-events: none; width: max-content; max-width: calc(100vw - 32px);
+  }
+  .toast {
+    background: var(--surface-3); border: 1px solid var(--line);
+    border-left: 3px solid var(--accent); color: var(--text);
+    padding: 9px 14px; border-radius: 8px; font-size: 12px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  }
+  .toast.error { border-left-color: var(--red); }
+
+  /* ============================ Responsive ============================ */
+  @media (max-width: 1180px) {
+    .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 900px) {
+    .topbar-inner { padding: 10px 14px; gap: 10px; }
+    .topbar-meta { order: 3; width: 100%; margin-left: 0; gap: 10px; }
+    .topbar-actions { margin-left: auto; }
+    .shell { padding: 14px 14px 40px; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .detail-rule-line { flex-direction: column; gap: 1px; }
     .detail-rule-line .rl-label { width: auto; }
   }
+  @media (max-width: 620px) {
+    .brand-text p { display: none; }
+    .kpis { gap: 8px; }
+    .kpi { padding: 10px 12px; }
+    .kpi-value { font-size: 17px; }
+    .signal-grid { grid-template-columns: 1fr; }
 
-  /* ---------- Sidebar panels ---------- */
-  .panel { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); overflow: hidden; }
-  .panel-head { padding: 13px 16px; border-bottom: 1px solid var(--hairline); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .panel-head h2 { margin: 0; font-size: 13px; font-family: 'Space Grotesk', sans-serif; text-transform: uppercase; letter-spacing: 0.03em; }
-  .panel-head p { margin: 2px 0 0; font-size: 11px; color: var(--faint); }
-
-  .portfolio-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--hairline); }
-  .pstat .label { font-size: 9.5px; text-transform: uppercase; color: var(--faint); letter-spacing: 0.04em; }
-  .pstat .value { font-family: 'IBM Plex Mono', monospace; font-size: 14px; font-weight: 700; margin-top: 3px; }
-  .pstat .value.pos { color: var(--emerald); }
-  .pstat .value.neg { color: var(--rose); }
-
-  .positions-list { padding: 14px 16px; }
-  .positions-list .sec-label { font-size: 9.5px; text-transform: uppercase; color: var(--faint); letter-spacing: 0.04em; margin-bottom: 8px; }
-  .position-row {
-    display: flex; justify-content: space-between; align-items: center;
-    background: var(--surface2); border: 1px solid var(--hairline-soft); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px;
-    font-size: 12px;
-  }
-  .position-row .pname { font-family: 'Space Grotesk', sans-serif; font-weight: 600; }
-  .position-row .pmeta { font-family: 'IBM Plex Mono', monospace; color: var(--faint); font-size: 10.5px; }
-  .close-link { color: var(--amber); font-size: 11px; font-family: 'IBM Plex Mono', monospace; background: none; border: none; }
-  .close-link:hover { text-decoration: underline; }
-  .no-positions { color: var(--faint); font-size: 12px; }
-
-  .watchlist-tabs { display: flex; gap: 4px; padding: 10px 16px 0; }
-  .wtab {
-    background: none; border: 1px solid var(--hairline); color: var(--faint);
-    font-size: 11px; padding: 5px 11px; border-radius: 999px;
-  }
-  .wtab.active { color: var(--base); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
-
-  table.wl-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  table.wl-table th {
-    text-align: left; font-size: 9.5px; text-transform: uppercase; color: var(--faint);
-    letter-spacing: 0.04em; padding: 8px 16px 6px; font-weight: 600;
-  }
-  table.wl-table th.num, table.wl-table td.num { text-align: right; }
-  table.wl-table td { padding: 6px 16px; border-top: 1px solid var(--hairline-soft); font-family: 'IBM Plex Mono', monospace; }
-  table.wl-table tbody tr:hover { background: var(--surface2); }
-  .chg.up { color: var(--emerald); }
-  .chg.down { color: var(--rose); }
-  .wl-scroll { max-height: 340px; overflow-y: auto; }
-
-  /* ---------- Shadow ledger panel ---------- */
-  .ledger-scroll { max-height: 380px; overflow-y: auto; }
-  table.ledger-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  table.ledger-table th {
-    text-align: left; font-size: 9.5px; text-transform: uppercase; color: var(--faint);
-    letter-spacing: 0.04em; padding: 8px 16px 7px; font-weight: 600; position: sticky; top: 0;
-    background: var(--surface); z-index: 1;
-  }
-  table.ledger-table td { padding: 7px 16px; border-top: 1px solid var(--hairline-soft); font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; }
-  table.ledger-table tbody tr:hover { background: var(--surface2); }
-  .status-pill { font-size: 9px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.03em; }
-  .status-pill.status-open { background: rgba(34,211,238,0.14); color: var(--cyan); border: 1px solid var(--cyan-dim); }
-  .status-pill.status-closed { background: rgba(147,161,184,0.1); color: var(--muted); border: 1px solid var(--hairline); }
-  .loss-tag { font-size: 9.5px; color: var(--rose); background: rgba(251,113,133,0.1); border: 1px solid var(--rose-dim); padding: 1px 6px; border-radius: 5px; }
-  .ledger-empty { text-align: center; color: var(--faint); font-size: 11.5px; padding: 22px 16px; }
-
-  .toast {
-    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-    background: var(--surface2); border: 1px solid var(--rose-dim); color: var(--rose);
-    padding: 10px 18px; border-radius: 9px; font-size: 12.5px; z-index: 50;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
-  }
-
-  @media (max-width: 880px) {
-    main { grid-template-columns: 1fr; }
-    .ticker-bar { font-size: 11px; gap: 14px; }
+    /* Wide trade tables become stacked cards — every column keeps its label. */
+    .tbl-wrap { border: none; background: none; overflow: visible; max-height: none; }
+    table.tbl { min-width: 0; }
+    table.tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    table.tbl tbody tr {
+      display: block; background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius); margin-bottom: 8px; overflow: hidden;
+    }
+    table.tbl tbody tr:hover td { background: transparent; }
+    table.tbl tbody td {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      border-top: 1px solid var(--line-soft); padding: 8px 12px;
+      white-space: normal; text-align: right;
+    }
+    table.tbl tbody tr td:first-child { border-top: none; }
+    table.tbl tbody td::before {
+      content: attr(data-label);
+      font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+      color: var(--faint); text-align: left; flex-shrink: 0;
+    }
+    table.tbl tbody td[data-label=""]::before { content: none; }
+    .tbl-wrap.is-sticky table.tbl tbody td:first-child { position: static; background: transparent; }
+    .tbl-empty { padding: 26px 14px; }
+    .diag-detail-row td { display: block; }
   }
 </style>
 </head>
 <body>
 
-  <div class="ticker-bar" id="tickerBar">
-    <div class="ticker-item"><div class="radar"></div><span>SIGNAL DECK</span></div>
-    <div class="ticker-item"><span class="dot" id="marketDot"></span><span id="marketStatusText">Checking market status…</span></div>
-    <div class="ticker-item"><span class="dot window" id="windowDot" style="opacity:0.3"></span><span id="windowText">Signal window 09:15–15:15 IST</span></div>
-    <div class="ticker-item"><span class="pill unknown" id="regimePill">REGIME: —</span></div>
-    <div class="ticker-item"><span class="pill unknown" id="regimeDetailPill" style="display:none;">—</span></div>
-    <div class="ticker-item mono" id="clockText">--:--:--</div>
-    <div class="ticker-item mono" id="lastScanText" style="margin-left:auto;">Last scan: —</div>
-  </div>
-
-  <header class="app-header">
+<header class="topbar">
+  <div class="topbar-inner">
     <div class="brand">
-      <div class="brand-mark">SD</div>
-      <div>
-        <h1 class="display">Signal Deck</h1>
-        <p>NSE Intraday Stocks &amp; ETFs · Refined 6-Rule Institutional Engine</p>
+      <div class="brand-mark" aria-hidden="true">SD</div>
+      <div class="brand-text">
+        <h1>Signal Deck</h1>
+        <p>NSE intraday terminal · 6-rule institutional engine</p>
       </div>
     </div>
-    <div class="header-actions">
-      <button class="btn" id="scanBtn">Scan Now</button>
-      <button class="btn primary" id="refreshBtn">Refresh All</button>
-      <button class="btn" id="logoutBtn">Log out</button>
-    </div>
-  </header>
 
-  <div class="metrics-bar">
-    <div class="metric-card">
-      <div class="metric-label">Total Tracked</div>
-      <div class="metric-value mono" id="statTotalTracked">140</div>
-      <div class="metric-sub">NSE liquid stocks &amp; ETFs</div>
+    <div class="topbar-meta">
+      <span class="status-badge" id="marketBadge">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="marketBadgeText">Checking market…</span>
+      </span>
+      <span class="pill" id="regimePill">REGIME: —</span>
+      <span class="pill" id="regimeDetailPill" hidden>—</span>
+      <span class="meta-item" id="windowItem" title="Signals are only generated inside this window">
+        <span class="dot" id="windowDot" aria-hidden="true"></span>
+        <span id="windowText">Signal window 09:15–15:15 IST</span>
+      </span>
+      <span class="meta-item"><span class="dot" id="healthDot" aria-hidden="true"></span><span id="statHealth">CONNECTING</span></span>
+      <span class="meta-item mono" id="lastScanText">Last scan: —</span>
+      <span class="meta-item mono" id="clockText">--:--:-- IST</span>
     </div>
-    <div class="metric-card accent-emerald">
-      <div class="metric-label">Institutional Signals</div>
-      <div class="metric-value mono" id="statInstitutional">0</div>
-      <div class="metric-sub">6/6 rules aligned</div>
-    </div>
-    <div class="metric-card accent-amber">
-      <div class="metric-label">Developing Setups</div>
-      <div class="metric-value mono" id="statDeveloping">0</div>
-      <div class="metric-sub">4–5/6 rules aligned</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-label">System Health</div>
-      <div class="metric-value-row">
-        <span class="dot" id="healthDot"></span>
-        <span class="metric-value-sm mono" id="statHealth">CHECKING</span>
-      </div>
-      <div class="metric-sub" id="statHealthSub">Initializing…</div>
+
+    <div class="topbar-actions">
+      <button class="btn primary" id="scanBtn" type="button">Scan Now</button>
+      <button class="btn" id="refreshBtn" type="button">Refresh</button>
+      <button class="btn ghost" id="logoutBtn" type="button">Log out</button>
     </div>
   </div>
+</header>
 
-  <main>
-    <section class="feed-col">
-      <div class="rule-strip">
-        <span class="rule-chip">① VWAP Cross &amp; Hold</span>
-        <span class="rule-chip">② ATR Breakout</span>
-        <span class="rule-chip">③ Volume Spike ≥1.5x</span>
-        <span class="rule-chip">④ Nifty Gatekeeper</span>
-        <span class="rule-chip">⑤ RSI Momentum Reversal</span>
-        <span class="rule-chip">⑥ Sector/ETF Correlation</span>
-      </div>
+<main class="shell">
 
-      <div class="feed-heading">
-        <h2>Live Institutional Signals <span class="count" id="signalCount">(0)</span></h2>
-      </div>
+  <!-- ===================== KPI strip ===================== -->
+  <section class="kpis" aria-label="Portfolio summary">
+    <div class="kpi">
+      <div class="kpi-label">Available Capital</div>
+      <div class="kpi-value" id="kpiAvailable">—</div>
+      <div class="kpi-foot" id="kpiAvailableFoot">Virtual balance</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Realized P&amp;L</div>
+      <div class="kpi-value" id="kpiRealized">—</div>
+      <div class="kpi-foot" id="kpiRealizedFoot">All closed trades</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Unrealized P&amp;L</div>
+      <div class="kpi-value" id="kpiUnrealized">—</div>
+      <div class="kpi-foot" id="kpiUnrealizedFoot">Marked to live LTP</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Win Rate</div>
+      <div class="kpi-value" id="kpiWinRate">—</div>
+      <div class="kpi-foot" id="kpiWinRateFoot">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Open Positions</div>
+      <div class="kpi-value" id="kpiOpenCount">—</div>
+      <div class="kpi-foot" id="kpiOpenCountFoot">Intraday only</div>
+    </div>
+  </section>
 
-      <div class="signal-grid" id="signalGrid">
-        <div class="empty-state">
-          <p class="title">Loading signals…</p>
-        </div>
-      </div>
-    </section>
+  <!-- ===================== Tabs ===================== -->
+  <nav class="tabs" role="tablist" aria-label="Dashboard sections" id="tabBar">
+    <button class="tab" role="tab" aria-selected="true" aria-controls="pane-signals" id="tab-signals" data-pane="signals" type="button">
+      Signals <span class="tab-count" id="tabSignalsCount">0</span>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="pane-positions" id="tab-positions" data-pane="positions" type="button" tabindex="-1">
+      Open Positions <span class="tab-count" id="tabPositionsCount">0</span>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="pane-history" id="tab-history" data-pane="history" type="button" tabindex="-1">
+      Trade History <span class="tab-count" id="tabHistoryCount">0</span>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="pane-ledger" id="tab-ledger" data-pane="ledger" type="button" tabindex="-1">
+      Shadow Ledger <span class="tab-count" id="tabLedgerCount">0</span>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="pane-diagnostics" id="tab-diagnostics" data-pane="diagnostics" type="button" tabindex="-1">
+      Diagnostics <span class="tab-count" id="tabDiagCount">0</span>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="pane-watchlist" id="tab-watchlist" data-pane="watchlist" type="button" tabindex="-1">
+      Watchlist
+    </button>
+  </nav>
 
-    <aside class="side-col">
-      <div class="panel" id="portfolioPanel">
-        <div class="panel-head">
-          <h2>Paper Portfolio</h2>
-          <p>Virtual balance ₹5,00,000</p>
-        </div>
-        <div class="portfolio-stats">
-          <div class="pstat"><div class="label">Available</div><div class="value mono" id="pAvailable">—</div></div>
-          <div class="pstat"><div class="label">P&amp;L</div><div class="value mono" id="pPnl">—</div></div>
-          <div class="pstat"><div class="label">Win Rate</div><div class="value mono" id="pWinRate">—</div></div>
-        </div>
-        <div class="positions-list">
-          <div class="sec-label">Open Positions</div>
-          <div id="openPositions"><p class="no-positions">Loading…</p></div>
-        </div>
-      </div>
+  <!-- ===================== Signals ===================== -->
+  <section class="pane is-active" id="pane-signals" role="tabpanel" aria-labelledby="tab-signals">
+    <div class="rule-strip" aria-label="Signal rules">
+      <span class="rule-chip">① VWAP Cross &amp; Hold</span>
+      <span class="rule-chip">② ATR Breakout</span>
+      <span class="rule-chip">③ Volume Spike ≥1.5x</span>
+      <span class="rule-chip">④ Nifty Gatekeeper</span>
+      <span class="rule-chip">⑤ RSI Momentum Reversal</span>
+      <span class="rule-chip">⑥ Sector/ETF Correlation</span>
+    </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Watchlist</h2>
-          <p>Live prices · stocks &amp; ETFs</p>
-        </div>
-        <div class="watchlist-tabs">
-          <button class="wtab active" data-tab="STOCK">Stocks</button>
-          <button class="wtab" data-tab="ETF">ETFs</button>
-        </div>
-        <div class="wl-scroll">
-          <table class="wl-table">
-            <thead><tr><th>Symbol</th><th class="num">LTP</th><th class="num">Chg%</th></tr></thead>
-            <tbody id="watchlistBody">
-              <tr><td colspan="3" style="text-align:center; color:var(--faint); padding:16px;">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
+    <div class="section-head">
+      <div>
+        <h2>Live Signals</h2>
+        <p id="signalSub">Institutional 6/6 setups are listed first, then developing 4–5/6 candidates.</p>
       </div>
+      <div class="section-meta" id="signalCount">(0)</div>
+    </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Shadow Ledger</h2>
-          <p>Forward-tested signals · gold dataset</p>
-        </div>
-        <div class="ledger-scroll">
-          <table class="ledger-table">
-            <thead>
-              <tr><th>Symbol</th><th>Status</th><th>Entry → Exit</th><th class="num">P&amp;L</th><th>Exit / Loss Tag</th></tr>
-            </thead>
-            <tbody id="shadowLedgerBody">
-              <tr><td colspan="5" class="ledger-empty">Connecting to shadow ledger…</td></tr>
-            </tbody>
-          </table>
-        </div>
+    <div class="signal-grid" id="signalGrid">
+      <div class="empty-state">
+        <p class="title">Loading signals…</p>
       </div>
-    </aside>
+    </div>
+  </section>
 
-    <section class="diagnostics-section">
-      <div class="diag-head">
-        <div>
-          <h2>Scan Diagnostics <span class="count" id="diagCount">(0 symbols)</span></h2>
-          <p>Every symbol from the last scan, with the exact rule pass/fail breakdown — click a row to expand.</p>
-        </div>
-        <div class="diag-filters">
-          <button class="diag-filter active" data-tier="ALL">All</button>
-          <button class="diag-filter" data-tier="INSTITUTIONAL">Institutional (6/6)</button>
-          <button class="diag-filter" data-tier="DEVELOPING">Developing (4-5/6)</button>
-          <button class="diag-filter" data-tier="WEAK">Weak (&lt;4/6)</button>
-        </div>
+  <!-- ===================== Open positions ===================== -->
+  <section class="pane" id="pane-positions" role="tabpanel" aria-labelledby="tab-positions">
+    <div class="section-head">
+      <div>
+        <h2>Open Positions</h2>
+        <p>Exits are automatic: target/stop checked intra-candle each scan, squared off at 15:15–15:29 IST.</p>
       </div>
-      <div class="diag-table-wrap">
-        <table class="diag-table">
-          <thead>
-            <tr>
-              <th>Symbol</th>
-              <th>Tier</th>
-              <th>Rules</th>
-              <th>Pattern</th>
-            </tr>
-          </thead>
-          <tbody id="diagBody">
-            <tr><td colspan="4" style="text-align:center; color:var(--faint); padding:20px;">Run a scan to see diagnostics.</td></tr>
-          </tbody>
-        </table>
+      <div class="section-meta" id="positionsMeta">—</div>
+    </div>
+    <div class="tbl-wrap is-sticky">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th scope="col">Symbol</th>
+            <th scope="col" class="num">Qty</th>
+            <th scope="col" class="num">Entry</th>
+            <th scope="col" class="num">LTP</th>
+            <th scope="col" class="num">Target</th>
+            <th scope="col" class="num">Stop</th>
+            <th scope="col" class="num">P&amp;L</th>
+            <th scope="col" class="num">P&amp;L %</th>
+            <th scope="col"><span class="visually-hidden">Action</span></th>
+          </tr>
+        </thead>
+        <tbody id="openPositionsBody">
+          <tr><td colspan="9" class="tbl-empty">Loading positions…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== Trade history ===================== -->
+  <section class="pane" id="pane-history" role="tabpanel" aria-labelledby="tab-history">
+    <div class="section-head">
+      <div>
+        <h2>Trade History</h2>
+        <p>Every closed paper trade, newest first — automatic exits and manual closes alike.</p>
       </div>
-    </section>
-  </main>
+      <div class="section-meta" id="historyMeta">—</div>
+    </div>
+    <div class="tbl-wrap is-sticky">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th scope="col">Symbol</th>
+            <th scope="col" class="num">Qty</th>
+            <th scope="col" class="num">Entry</th>
+            <th scope="col" class="num">Exit</th>
+            <th scope="col" class="num">Realized P&amp;L</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Closed</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody">
+          <tr><td colspan="7" class="tbl-empty">Loading trade history…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== Shadow ledger ===================== -->
+  <section class="pane" id="pane-ledger" role="tabpanel" aria-labelledby="tab-ledger">
+    <div class="section-head">
+      <div>
+        <h2>Shadow Ledger</h2>
+        <p>Forward-tested record of every qualifying signal — independent of what the portfolio traded.</p>
+      </div>
+    </div>
+    <div class="ledger-chips">
+      <span class="ledger-chip">Open <b id="ledgerOpenCount">—</b></span>
+      <span class="ledger-chip">Closed <b id="ledgerClosedCount">—</b></span>
+      <span class="ledger-chip">Shown <b id="ledgerShownCount">—</b></span>
+    </div>
+    <div class="tbl-wrap is-sticky">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th scope="col">Symbol</th>
+            <th scope="col">Tier</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="num">Entry</th>
+            <th scope="col" class="num">Exit</th>
+            <th scope="col" class="num">P&amp;L</th>
+            <th scope="col" class="num">P&amp;L %</th>
+            <th scope="col">Exit reason</th>
+            <th scope="col" class="num">Held</th>
+          </tr>
+        </thead>
+        <tbody id="shadowLedgerBody">
+          <tr><td colspan="9" class="tbl-empty">Loading shadow ledger…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== Diagnostics ===================== -->
+  <section class="pane" id="pane-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics">
+    <div class="section-head">
+      <div>
+        <h2>Scan Diagnostics <span class="section-meta" id="diagCount"></span></h2>
+        <p>Every symbol from the last scan with its exact rule pass/fail breakdown — select a row to expand.</p>
+      </div>
+      <div class="diag-filters" role="group" aria-label="Filter by tier">
+        <button class="diag-filter active" data-tier="ALL" type="button">All</button>
+        <button class="diag-filter" data-tier="INSTITUTIONAL" type="button">Institutional 6/6</button>
+        <button class="diag-filter" data-tier="DEVELOPING" type="button">Developing 4–5/6</button>
+        <button class="diag-filter" data-tier="WEAK" type="button">Weak &lt;4/6</button>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th scope="col">Symbol</th>
+            <th scope="col">Tier</th>
+            <th scope="col" class="num">Rules</th>
+            <th scope="col">Rule map</th>
+          </tr>
+        </thead>
+        <tbody id="diagBody">
+          <tr><td colspan="4" class="tbl-empty">Run a scan to see diagnostics.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== Watchlist ===================== -->
+  <section class="pane" id="pane-watchlist" role="tabpanel" aria-labelledby="tab-watchlist">
+    <div class="section-head">
+      <div>
+        <h2>Watchlist</h2>
+        <p>Live 15-minute quotes for the scanned NSE stocks and ETFs.</p>
+      </div>
+      <div class="sub-tabs" role="group" aria-label="Asset type">
+        <button class="wtab active" data-tab="STOCK" type="button">Stocks</button>
+        <button class="wtab" data-tab="ETF" type="button">ETFs</button>
+      </div>
+    </div>
+    <div class="tbl-wrap is-sticky">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th scope="col">Symbol</th>
+            <th scope="col" class="num">LTP</th>
+            <th scope="col" class="num">Change</th>
+            <th scope="col" class="num">Volume</th>
+          </tr>
+        </thead>
+        <tbody id="watchlistBody">
+          <tr><td colspan="4" class="tbl-empty">Loading quotes…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<div id="toastHost" role="status" aria-live="polite"></div>
 
 <script>
 const API = "/api";
-let watchlistData = { STOCK: [], ETF: [] };
-let activeTab = "STOCK";
+
+const state = {
+  portfolio: null,
+  prices: [],
+  history: [],
+  ledger: { entries: [], open_count: 0, closed_count: 0 },
+  diag: [],
+  activeWatchTab: "STOCK",
+  activeDiagFilter: "ALL",
+  wsConnected: false,
+  marketStatusOk: false,
+};
+
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (...args) => {
   const response = await nativeFetch(...args);
@@ -554,67 +803,188 @@ window.fetch = async (...args) => {
   return response;
 };
 
-// ---------------- Utilities ----------------
-function fmtMoney(n) { return "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }); }
-function fmtTime(iso) { if (!iso) return "—"; return new Date(iso).toLocaleTimeString("en-IN", { hour12: true }); }
-function showToast(msg) {
-  const t = document.createElement("div");
-  t.className = "toast"; t.textContent = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 3500);
+/* ---------------------------------- utils --------------------------------- */
+const $ = (id) => document.getElementById(id);
+
+function toNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
-// ---------------- System health (UI-only, derived from existing calls) ----------------
-let wsConnected = false;
-let lastMarketStatusOk = false;
+function fmtMoney(n, { sign = false } = {}) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
+  const num = Number(n);
+  const body = Math.abs(num).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const prefix = num < 0 ? "−" : (sign && num > 0 ? "+" : "");
+  return `${prefix}₹${body}`;
+}
+
+function fmtSignedMoney(n) { return fmtMoney(n, { sign: true }); }
+
+function fmtPct(n, { sign = false } = {}) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
+  const num = Number(n);
+  return `${num < 0 ? "−" : (sign && num > 0 ? "+" : "")}${Math.abs(num).toFixed(2)}%`;
+}
+
+function fmtPrice(n) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
+  return "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+}
+
+function fmtDateTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-IN", {
+    day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true,
+  });
+}
+
+function pnlClass(n) {
+  const num = toNumber(n);
+  if (num === null || num === 0) return "flat";
+  return num > 0 ? "pos" : "neg";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+  ));
+}
+
+function shortSymbol(symbol) {
+  return escapeHtml(String(symbol || "—").replace(/\.NS$/, ""));
+}
+
+function showToast(message, kind = "info") {
+  const host = $("toastHost");
+  if (!host) return;
+  const el = document.createElement("div");
+  el.className = "toast" + (kind === "error" ? " error" : "");
+  el.textContent = message;
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+/* ------------------------------- system health ----------------------------- */
 function updateSystemHealth() {
-  const dot = document.getElementById("healthDot");
-  const txt = document.getElementById("statHealth");
-  const sub = document.getElementById("statHealthSub");
-  if (!dot || !txt || !sub) return;
-  if (wsConnected && lastMarketStatusOk) {
-    dot.className = "dot open"; txt.textContent = "OPERATIONAL"; sub.textContent = "Live feed + WebSocket connected";
-  } else if (lastMarketStatusOk) {
-    dot.className = "dot window"; txt.textContent = "DEGRADED"; sub.textContent = "API up, WebSocket reconnecting…";
+  const dot = $("healthDot");
+  const text = $("statHealth");
+  if (!dot || !text) return;
+  if (state.wsConnected && state.marketStatusOk) {
+    dot.className = "dot on";
+    text.textContent = "LIVE";
+    text.title = "Realtime stream connected";
+  } else if (state.marketStatusOk) {
+    dot.className = "dot on";
+    text.textContent = "API OK";
+    text.title = "API reachable, live stream reconnecting";
   } else {
-    dot.className = "dot closed"; txt.textContent = "OFFLINE"; sub.textContent = "API unreachable";
+    dot.className = "dot";
+    text.textContent = "OFFLINE";
+    text.title = "API unreachable";
   }
 }
 
-// ---------------- Ticker / market status ----------------
+/* -------------------------------- market state ----------------------------- */
 async function loadMarketStatus() {
   try {
     const res = await fetch(`${API}/signals/market-status`);
     const data = await res.json();
-    const dot = document.getElementById("marketDot");
-    dot.className = "dot " + (data.is_market_open ? "open" : "closed");
-    document.getElementById("marketStatusText").textContent =
-      data.is_market_open ? "NSE OPEN" : "NSE CLOSED";
 
-    document.getElementById("windowDot").style.opacity = data.is_signal_window ? "1" : "0.3";
-    document.getElementById("windowText").textContent = data.is_signal_window
-      ? "Inside signal window (09:15–15:15 IST)"
-      : "Outside signal window (09:15–15:15 IST)";
+    const badge = $("marketBadge");
+    const badgeText = $("marketBadgeText");
+    if (badge && badgeText) {
+      badge.classList.toggle("is-open", !!data.is_market_open);
+      badge.classList.toggle("is-closed", !data.is_market_open);
+      badgeText.textContent = data.is_market_open ? "MARKET OPEN" : "MARKET CLOSED";
+    }
 
-    const pill = document.getElementById("regimePill");
+    const windowDot = $("windowDot");
+    const windowText = $("windowText");
+    if (windowDot) windowDot.classList.toggle("on", !!data.is_signal_window);
+    if (windowText) {
+      windowText.textContent = data.is_signal_window
+        ? "Signal window active · 09:15–15:15 IST"
+        : "Outside signal window · 09:15–15:15 IST";
+    }
+
     const regime = data.market_regime || "UNKNOWN";
-    pill.textContent = "REGIME: " + regime;
-    pill.className = "pill " + (regime === "BULLISH" ? "bullish" : regime === "BEARISH" ? "bearish" : "unknown");
+    const pill = $("regimePill");
+    if (pill) {
+      pill.textContent = "REGIME: " + regime;
+      pill.className = "pill " + (regime === "BULLISH" ? "bullish" : regime === "BEARISH" ? "bearish" : "");
+    }
 
-    lastMarketStatusOk = true;
+    state.marketStatusOk = true;
     updateSystemHealth();
   } catch (e) {
-    lastMarketStatusOk = false;
+    state.marketStatusOk = false;
     updateSystemHealth();
   }
 }
 
 function tickClock() {
-  const now = new Date().toLocaleTimeString("en-IN", { hour12: true, timeZone: "Asia/Kolkata" });
-  document.getElementById("clockText").textContent = now + " IST";
+  const el = $("clockText");
+  if (!el) return;
+  el.textContent = new Date().toLocaleTimeString("en-IN", {
+    hour12: false, timeZone: "Asia/Kolkata",
+  }) + " IST";
 }
 
-// ---------------- Signal feed ----------------
+function updateRegimeDetailPill(detail) {
+  const pill = $("regimeDetailPill");
+  if (!pill) return;
+  if (!detail || !detail.regime || detail.regime === "UNKNOWN") {
+    pill.hidden = true;
+    return;
+  }
+  const labels = {
+    TRENDING_UP: "TRENDING UP", TRENDING_DOWN: "TRENDING DOWN",
+    SIDEWAYS: "SIDEWAYS", HIGH_VOLATILITY: "HIGH VOLATILITY",
+  };
+  pill.className = "pill regime-" + detail.regime.toLowerCase().replace(/_/g, "-");
+  pill.textContent = labels[detail.regime] || detail.regime;
+  pill.title = detail.detail || "";
+  pill.hidden = false;
+}
+
+/* ----------------------------------- tabs --------------------------------- */
+const tabs = Array.from(document.querySelectorAll(".tab"));
+
+function activatePane(name) {
+  tabs.forEach((tab) => {
+    const selected = tab.dataset.pane === name;
+    tab.setAttribute("aria-selected", selected ? "true" : "false");
+    tab.tabIndex = selected ? 0 : -1;
+    $(`pane-${tab.dataset.pane}`).classList.toggle("is-active", selected);
+  });
+}
+
+tabs.forEach((tab) => {
+  tab.addEventListener("click", () => activatePane(tab.dataset.pane));
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const index = tabs.indexOf(tab);
+    const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    next.focus();
+    activatePane(next.dataset.pane);
+  });
+});
+
+/* -------------------------------- signal feed ------------------------------ */
 function ruleLabel(rule) {
   const map = {
     nifty_trend_gatekeeper: "Nifty Gate", time_window: "Time Window",
@@ -626,15 +996,14 @@ function ruleLabel(rule) {
 }
 
 function strengthColor(score) {
-  if (score >= 70) return "var(--emerald)";
+  if (score >= 70) return "var(--green)";
   if (score >= 45) return "var(--amber)";
   return "var(--faint)";
 }
 
 function renderConfidenceBreakdown(sig) {
-  // Gracefully omits itself if this signal predates Phase 2 (e.g. an old
-  // row in signal_history from before these columns existed) — all five
-  // fields must be present, not just some, to avoid a misleading partial grid.
+  // Older rows predate these columns — omit the grid rather than show a
+  // misleading partial breakdown.
   const fields = [
     ["Trend", sig.trend_score, 30], ["Volume", sig.volume_score, 20],
     ["Momentum", sig.momentum_score, 20], ["VWAP", sig.vwap_score, 15],
@@ -647,19 +1016,22 @@ function renderConfidenceBreakdown(sig) {
     return `<div class="cb-item">
       <div class="cb-label">${label}</div>
       <div class="cb-bar"><div class="cb-fill" style="width:${pct}%"></div></div>
-      <div class="cb-value">${val.toFixed(1)}/${max}</div>
+      <div class="cb-value">${Number(val).toFixed(1)}/${max}</div>
     </div>`;
   }).join("");
   return `<div class="confidence-breakdown">${items}</div>`;
 }
 
 function renderSignalCard(sig) {
-  const rr = ((sig.target - sig.entry_price) / (sig.entry_price - sig.stop_loss)).toFixed(2);
-  const assetBadge = sig.asset_type === "ETF" ? '<span class="badge etf">ETF</span>' : '<span class="badge stock">STOCK</span>';
+  const risk = sig.entry_price - sig.stop_loss;
+  const rr = risk > 0 ? ((sig.target - sig.entry_price) / risk).toFixed(2) : "—";
+  const assetBadge = sig.asset_type === "ETF"
+    ? '<span class="badge etf">ETF</span>'
+    : '<span class="badge stock">STOCK</span>';
   const score = sig.strength_score ?? 0;
   const color = strengthColor(score);
   const isDeveloping = sig.tier === "DEVELOPING";
-  const passedCount = sig.rules_passed_count ?? sig.rules_passed.length;
+  const passedCount = sig.rules_passed_count ?? (sig.rules_passed || []).length;
 
   const tierBadgeHtml = isDeveloping
     ? `<span class="badge developing">DEVELOPING ${passedCount}/6</span>`
@@ -671,36 +1043,36 @@ function renderSignalCard(sig) {
     <div class="card-top">
       <div>
         <div class="symbol-row">
-          <h3>${sig.symbol.replace(".NS", "")}</h3>
+          <h3>${shortSymbol(sig.symbol)}</h3>
           ${tierBadgeHtml}
           ${assetBadge}
         </div>
         <div class="timestamp">${fmtTime(sig.generated_at)}</div>
       </div>
-      <div class="strength-wrap">
-        <div class="strength-bar"><div class="strength-fill" style="width:${score}%;background:${color}"></div></div>
+      <div class="strength-wrap" title="Strength score ${score}">
+        <div class="strength-bar"><div class="strength-fill" style="width:${Math.max(0, Math.min(100, score))}%;background:${color}"></div></div>
         <span class="strength-val" style="color:${color}">${score}</span>
       </div>
     </div>
     <div class="price-grid">
-      <div class="price-cell"><div class="label">Entry</div><div class="value">₹${sig.entry_price.toFixed(2)}</div></div>
-      <div class="price-cell target"><div class="label">Target</div><div class="value">₹${sig.target.toFixed(2)}</div></div>
-      <div class="price-cell sl"><div class="label">Stop Loss</div><div class="value">₹${sig.stop_loss.toFixed(2)}</div></div>
+      <div class="price-cell"><div class="label">Entry</div><div class="value">${fmtPrice(sig.entry_price)}</div></div>
+      <div class="price-cell target"><div class="label">Target</div><div class="value">${fmtPrice(sig.target)}</div></div>
+      <div class="price-cell sl"><div class="label">Stop</div><div class="value">${fmtPrice(sig.stop_loss)}</div></div>
     </div>
     ${renderConfidenceBreakdown(sig)}
     <div class="stats-row">
-      <span>ATR ${sig.atr_value.toFixed(2)}</span><span class="sep">·</span>
+      <span>ATR ${Number(sig.atr_value ?? 0).toFixed(2)}</span><span class="sep">·</span>
       <span>R:R 1:${rr}</span><span class="sep">·</span>
       <span>RSI ${sig.rsi_value?.toFixed(1) ?? "—"}</span><span class="sep">·</span>
       <span>Vol ${sig.volume_ratio?.toFixed(1) ?? "—"}x</span><span class="sep">·</span>
-      <span>Sector: ${(sig.sector_proxy || "—").replace(".NS", "")}</span>
-      ${sig.mtf_confirmed !== null && sig.mtf_confirmed !== undefined ? `<span class="sep">·</span><span style="color:${sig.mtf_confirmed ? "var(--emerald)" : "var(--faint)"}">MTF ${sig.mtf_confirmed ? "✓" : "✗"}</span>` : ""}
-      ${sig.sector_relative_strength_pct !== null && sig.sector_relative_strength_pct !== undefined ? `<span class="sep">·</span><span style="color:${sig.sector_relative_strength_pct > 0 ? "var(--emerald)" : "var(--rose)"}">RS ${sig.sector_relative_strength_pct > 0 ? "+" : ""}${sig.sector_relative_strength_pct.toFixed(2)}pp</span>` : ""}
+      <span>${shortSymbol(sig.sector_proxy) || "—"}</span>
+      ${sig.mtf_confirmed !== null && sig.mtf_confirmed !== undefined ? `<span class="sep">·</span><span style="color:${sig.mtf_confirmed ? "var(--green)" : "var(--faint)"}">MTF ${sig.mtf_confirmed ? "✓" : "✗"}</span>` : ""}
+      ${sig.sector_relative_strength_pct !== null && sig.sector_relative_strength_pct !== undefined ? `<span class="sep">·</span><span style="color:${sig.sector_relative_strength_pct > 0 ? "var(--green)" : "var(--red)"}">RS ${sig.sector_relative_strength_pct > 0 ? "+" : ""}${Number(sig.sector_relative_strength_pct).toFixed(2)}pp</span>` : ""}
     </div>
     <div class="rules-tags">
-      ${sig.rules_passed.map(r => `<span class="rule-tag">✓ ${ruleLabel(r)}</span>`).join("")}
+      ${(sig.rules_passed || []).map((r) => `<span class="rule-tag">✓ ${ruleLabel(r)}</span>`).join("")}
     </div>
-    <button class="open-btn${isDeveloping ? " developing-btn" : ""}">
+    <button class="open-btn${isDeveloping ? " developing-btn" : ""}" type="button">
       ${isDeveloping ? "Open Paper Position (Developing)" : "Open Paper Position"}
     </button>
   `;
@@ -714,109 +1086,106 @@ function renderSignalCard(sig) {
 }
 
 function renderSignals(signals, developingSignals) {
-  const grid = document.getElementById("signalGrid");
+  const grid = $("signalGrid");
   const total = signals.length + (developingSignals?.length || 0);
-  document.getElementById("signalCount").textContent =
-    `(${signals.length} institutional${developingSignals?.length ? `, ${developingSignals.length} developing` : ""})`;
+  $("signalCount").textContent =
+    `${signals.length} institutional · ${developingSignals?.length || 0} developing`;
+  $("tabSignalsCount").textContent = total;
   grid.innerHTML = "";
-
-  // Metrics bar counts — presentation-only, mirrors the same data already fetched.
-  const statInst = document.getElementById("statInstitutional");
-  const statDev = document.getElementById("statDeveloping");
-  if (statInst) statInst.textContent = signals.length;
-  if (statDev) statDev.textContent = developingSignals?.length || 0;
 
   if (total === 0) {
     grid.innerHTML = `
       <div class="empty-state">
         <p class="title">No qualifying or developing signals right now.</p>
-        <p class="sub">All 6 rules must align for a full signal — the scanner keeps checking every few minutes during market hours. Check Scan Diagnostics below to see how close each symbol got.</p>
+        <p class="sub">All six rules must align for a full signal. The scanner keeps checking every few minutes during market hours — open Diagnostics to see how close each symbol got.</p>
       </div>`;
     return;
   }
-  signals.forEach(sig => grid.appendChild(renderSignalCard(sig)));
-  (developingSignals || []).forEach(sig => grid.appendChild(renderSignalCard(sig)));
+  signals.forEach((sig) => grid.appendChild(renderSignalCard(sig)));
+  (developingSignals || []).forEach((sig) => grid.appendChild(renderSignalCard(sig)));
 }
 
 async function loadSignals() {
   try {
     const res = await fetch(`${API}/signals/`);
     const data = await res.json();
-    renderSignals(data.signals, data.developing_signals);
-    document.getElementById("lastScanText").textContent = "Last scan: " + fmtTime(data.scan_timestamp);
+    renderSignals(data.signals || [], data.developing_signals || []);
+    $("lastScanText").textContent = "Last scan: " + fmtTime(data.scan_timestamp);
   } catch (e) {
-    showToast("Couldn't load signals — will retry automatically.");
+    showToast("Couldn't load signals — will retry automatically.", "error");
   }
 }
 
-// ---------------- Diagnostics ----------------
-let diagData = [];
-let activeDiagFilter = "ALL";
-
+/* -------------------------------- diagnostics ----------------------------- */
 function tierBadge(tier) {
-  const labels = { INSTITUTIONAL: "6/6 Institutional", DEVELOPING: "Developing", WEAK: "Weak", NO_DATA: "No Data" };
-  return `<span class="tier-badge ${tier.toLowerCase()}">${labels[tier] || tier}</span>`;
+  const labels = { INSTITUTIONAL: "6/6", DEVELOPING: "Developing", WEAK: "Weak", NO_DATA: "No data" };
+  return `<span class="tier-badge ${String(tier).toLowerCase()}">${labels[tier] || tier}</span>`;
 }
 
 function renderDiagnostics() {
-  const tbody = document.getElementById("diagBody");
-  const filtered = activeDiagFilter === "ALL" ? diagData : diagData.filter(d => d.tier === activeDiagFilter);
-  document.getElementById("diagCount").textContent = `(${filtered.length} symbols)`;
+  const tbody = $("diagBody");
+  const filtered = state.activeDiagFilter === "ALL"
+    ? state.diag
+    : state.diag.filter((d) => d.tier === state.activeDiagFilter);
+
+  $("diagCount").textContent = `${filtered.length} symbols`;
+  $("tabDiagCount").textContent = filtered.length;
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--faint); padding:20px;">No symbols match this filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="tbl-empty">No symbols match this filter.</td></tr>`;
     return;
   }
 
-  // Sort by rules_passed_count descending so near-misses surface first
   const sorted = [...filtered].sort((a, b) => b.rules_passed_count - a.rules_passed_count);
 
   tbody.innerHTML = sorted.map((d, i) => {
-    const dots = d.rules.map(r => `<div class="rule-dot ${r.passed ? "pass" : "fail"}" title="${r.label}: ${r.passed ? "PASS" : "FAIL"}"></div>`).join("");
-    const detailLines = d.rules.map(r => `
+    const dots = d.rules.map((r) =>
+      `<div class="rule-dot ${r.passed ? "pass" : "fail"}" title="${escapeHtml(r.label)}: ${r.passed ? "PASS" : "FAIL"}"></div>`
+    ).join("");
+    const detailLines = d.rules.map((r) => `
       <div class="detail-rule-line">
         <span class="rl-status ${r.passed ? "pass" : "fail"}">${r.passed ? "PASS" : "FAIL"}</span>
-        <span class="rl-label">${r.label}</span>
-        <span class="rl-detail">${r.detail}</span>
+        <span class="rl-label">${escapeHtml(r.label)}</span>
+        <span class="rl-detail">${escapeHtml(r.detail)}</span>
       </div>
     `).join("") + (!d.in_time_window ? `
       <div class="detail-rule-line">
         <span class="rl-status fail">NOTE</span>
-        <span class="rl-label">Time Window</span>
-        <span class="rl-detail">${d.time_window_detail}</span>
+        <span class="rl-label">Time window</span>
+        <span class="rl-detail">${escapeHtml(d.time_window_detail)}</span>
       </div>` : "") + (d.pivot_description ? `
       <div class="detail-rule-line">
-        <span class="rl-status" style="color:var(--cyan);">INFO</span>
-        <span class="rl-label">Pivot Position</span>
-        <span class="rl-detail">${d.pivot_description}</span>
+        <span class="rl-status" style="color:var(--accent);">INFO</span>
+        <span class="rl-label">Pivot position</span>
+        <span class="rl-detail">${escapeHtml(d.pivot_description)}</span>
       </div>` : "") + (d.confidence_breakdown ? `
       <div class="detail-rule-line">
-        <span class="rl-status" style="color:var(--cyan);">INFO</span>
+        <span class="rl-status" style="color:var(--accent);">INFO</span>
         <span class="rl-label">Confidence</span>
         <span class="rl-detail">${d.confidence_breakdown.confidence_pct}% — Trend ${d.confidence_breakdown.breakdown.trend}/30, Volume ${d.confidence_breakdown.breakdown.volume}/20, Momentum ${d.confidence_breakdown.breakdown.momentum}/20, VWAP ${d.confidence_breakdown.breakdown.vwap}/15, Market ${d.confidence_breakdown.breakdown.market}/15</span>
       </div>` : "") + (d.mtf_confirmation ? `
       <div class="detail-rule-line">
         <span class="rl-status ${d.mtf_confirmation.confirmed ? "pass" : "fail"}">${d.mtf_confirmation.confirmed ? "PASS" : "INFO"}</span>
-        <span class="rl-label">MTF Confirmation</span>
-        <span class="rl-detail">${d.mtf_confirmation.detail}</span>
+        <span class="rl-label">MTF confirmation</span>
+        <span class="rl-detail">${escapeHtml(d.mtf_confirmation.detail)}</span>
       </div>` : "") + (d.relative_strength && d.relative_strength.detail ? `
       <div class="detail-rule-line">
-        <span class="rl-status" style="color:var(--cyan);">INFO</span>
-        <span class="rl-label">Relative Strength</span>
-        <span class="rl-detail">${d.relative_strength.detail}</span>
+        <span class="rl-status" style="color:var(--accent);">INFO</span>
+        <span class="rl-label">Relative strength</span>
+        <span class="rl-detail">${escapeHtml(d.relative_strength.detail)}</span>
       </div>` : "") + (d.sector_relative_strength && d.sector_relative_strength.detail ? `
       <div class="detail-rule-line">
-        <span class="rl-status" style="color:var(--cyan);">INFO</span>
-        <span class="rl-label">Sector Strength</span>
-        <span class="rl-detail">${d.sector_relative_strength.detail}</span>
+        <span class="rl-status" style="color:var(--accent);">INFO</span>
+        <span class="rl-label">Sector strength</span>
+        <span class="rl-detail">${escapeHtml(d.sector_relative_strength.detail)}</span>
       </div>` : "");
 
     return `
       <tr class="diag-row" data-row="${i}">
-        <td class="sym">${d.symbol.replace(".NS", "")} <span style="color:var(--faint); font-size:10px;">${d.asset_type}</span></td>
-        <td>${tierBadge(d.tier)}</td>
-        <td class="mono" style="color:var(--muted);">${d.rules_passed_count}/${d.total_rules}</td>
-        <td><div class="rule-dots">${dots}</div></td>
+        <td class="sym" data-label="Symbol">${shortSymbol(d.symbol)} <span class="sub">${escapeHtml(d.asset_type)}</span></td>
+        <td data-label="Tier">${tierBadge(d.tier)}</td>
+        <td class="num mono" data-label="Rules">${d.rules_passed_count}/${d.total_rules}</td>
+        <td data-label="Rule map"><div class="rule-dots">${dots}</div></td>
       </tr>
       <tr class="diag-detail-row hidden" data-detail="${i}">
         <td colspan="4">${detailLines}</td>
@@ -824,10 +1193,10 @@ function renderDiagnostics() {
     `;
   }).join("");
 
-  tbody.querySelectorAll(".diag-row").forEach(row => {
+  tbody.querySelectorAll(".diag-row").forEach((row) => {
     row.addEventListener("click", () => {
       const detail = tbody.querySelector(`[data-detail="${row.dataset.row}"]`);
-      detail.classList.toggle("hidden");
+      if (detail) detail.classList.toggle("hidden");
     });
   });
 }
@@ -836,95 +1205,282 @@ async function loadDiagnostics() {
   try {
     const res = await fetch(`${API}/signals/diagnostics`);
     const data = await res.json();
-    diagData = data.diagnostics || [];
+    state.diag = data.diagnostics || [];
     renderDiagnostics();
     updateRegimeDetailPill(data.market_regime_detail);
-
-    // Total Tracked metric — mirrors the count of symbols the last scan covered.
-    const statTotal = document.getElementById("statTotalTracked");
-    if (statTotal && diagData.length) statTotal.textContent = diagData.length;
   } catch (e) {
-    showToast("Couldn't load scan diagnostics.");
+    showToast("Couldn't load scan diagnostics.", "error");
   }
 }
 
-function updateRegimeDetailPill(detail) {
-  const pill = document.getElementById("regimeDetailPill");
-  if (!detail || !detail.regime || detail.regime === "UNKNOWN") {
-    pill.style.display = "none";
-    return;
-  }
-  const labels = {
-    TRENDING_UP: "TRENDING UP", TRENDING_DOWN: "TRENDING DOWN",
-    SIDEWAYS: "SIDEWAYS", HIGH_VOLATILITY: "HIGH VOLATILITY",
-  };
-  const cssClass = "regime-" + detail.regime.toLowerCase().replace(/_/g, "-");
-  pill.className = "pill " + cssClass;
-  pill.textContent = labels[detail.regime] || detail.regime;
-  pill.style.display = "inline-block";
-  pill.title = detail.detail || "";
-}
-
-document.querySelectorAll(".diag-filter").forEach(btn => {
+document.querySelectorAll(".diag-filter").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".diag-filter").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".diag-filter").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    activeDiagFilter = btn.dataset.tier;
+    state.activeDiagFilter = btn.dataset.tier;
     renderDiagnostics();
   });
 });
 
-async function scanNow() {
-  const btn = document.getElementById("scanBtn");
-  btn.disabled = true; btn.textContent = "Scanning…";
-  try {
-    const res = await fetch(`${API}/signals/scan-now`, { method: "POST" });
-    const data = await res.json();
-    renderSignals(data.signals, data.developing_signals);
-    document.getElementById("lastScanText").textContent = "Last scan: " + fmtTime(data.scan_timestamp);
-    await loadDiagnostics(); // diagnostics reflect the scan that just ran
-  } catch (e) {
-    showToast("Scan failed — check the server logs.");
-  } finally {
-    btn.disabled = false; btn.textContent = "Scan Now";
-  }
+/* --------------------------------- portfolio ------------------------------- */
+function ltpFor(symbol) {
+  const quote = state.prices.find((p) => p.symbol === symbol);
+  return quote ? toNumber(quote.last_price) : null;
 }
 
-// ---------------- Portfolio ----------------
+function unrealizedSummary(positions) {
+  let total = 0;
+  let priced = 0;
+  for (const pos of positions) {
+    const ltp = ltpFor(pos.symbol);
+    if (ltp === null) continue;
+    total += (ltp - pos.entry_price) * pos.quantity;
+    priced += 1;
+  }
+  return { total, priced, count: positions.length };
+}
+
+function renderKpis() {
+  const p = state.portfolio;
+
+  if (p) {
+    $("kpiAvailable").textContent = fmtMoney(p.available_capital);
+    $("kpiAvailableFoot").textContent =
+      `of ${fmtMoney(p.virtual_capital)} virtual capital`;
+
+    const realized = toNumber(p.total_realized_pnl) ?? 0;
+    const realizedEl = $("kpiRealized");
+    realizedEl.textContent = fmtSignedMoney(realized);
+    realizedEl.className = "kpi-value " + pnlClass(realized);
+    $("kpiRealizedFoot").textContent = `${p.total_trades} closed trade${p.total_trades === 1 ? "" : "s"}`;
+
+    $("kpiWinRate").textContent = `${Number(p.win_rate_pct ?? 0).toFixed(1)}%`;
+    $("kpiWinRateFoot").textContent = `${p.winning_trades}W / ${Math.max(0, p.total_trades - p.winning_trades)}L`;
+
+    $("kpiOpenCount").textContent = p.open_positions.length;
+
+    const open = p.open_positions;
+    const { total, priced, count } = unrealizedSummary(open);
+    const unrealizedEl = $("kpiUnrealized");
+    unrealizedEl.textContent = count === 0 ? fmtMoney(0) : fmtSignedMoney(total);
+    unrealizedEl.className = "kpi-value " + (count === 0 ? "flat" : pnlClass(total));
+    $("kpiUnrealizedFoot").textContent =
+      count === 0 ? "No open exposure" :
+      priced === count ? `${count} position${count === 1 ? "" : "s"} priced` :
+      `${priced}/${count} priced (live quotes pending)`;
+  }
+
+  $("tabPositionsCount").textContent = p ? p.open_positions.length : 0;
+}
+
+function outcomeTag(status) {
+  const map = {
+    TARGET_HIT: ["green", "Target"],
+    SL_HIT: ["red", "Stop"],
+    EOD_EXIT: ["amber", "EOD"],
+    MANUALLY_CLOSED: ["", "Manual"],
+  };
+  const [tone, label] = map[status] || ["", status || "—"];
+  return `<span class="tag ${tone}">${label}</span>`;
+}
+
+function renderPositions() {
+  const tbody = $("openPositionsBody");
+  const positions = state.portfolio?.open_positions || [];
+
+  if (positions.length === 0) {
+    tbody.innerHTML = `
+      <tr><td colspan="9" class="tbl-empty">
+        <strong>No open positions</strong>
+        Open a paper position from any signal card to start tracking it here.
+      </td></tr>`;
+    $("positionsMeta").textContent = "0 open";
+    return;
+  }
+
+  tbody.innerHTML = positions.map((pos) => {
+    const ltp = ltpFor(pos.symbol);
+    const pnl = ltp === null ? null : (ltp - pos.entry_price) * pos.quantity;
+    const pnlPct = ltp === null || !pos.entry_price ? null : ((ltp - pos.entry_price) / pos.entry_price) * 100;
+    return `
+      <tr>
+        <td class="sym" data-label="Symbol">${shortSymbol(pos.symbol)}</td>
+        <td class="num mono" data-label="Qty">${pos.quantity}</td>
+        <td class="num mono" data-label="Entry">${fmtPrice(pos.entry_price)}</td>
+        <td class="num mono" data-label="LTP">${ltp === null ? "—" : fmtPrice(ltp)}</td>
+        <td class="num mono pos" data-label="Target">${fmtPrice(pos.target)}</td>
+        <td class="num mono neg" data-label="Stop">${fmtPrice(pos.stop_loss)}</td>
+        <td class="num mono ${pnlClass(pnl)}" data-label="P&L">${pnl === null ? "—" : fmtSignedMoney(pnl)}</td>
+        <td class="num mono ${pnlClass(pnlPct)}" data-label="P&L %">${pnl === null ? "—" : fmtPct(pnlPct, { sign: true })}</td>
+        <td data-label="">
+          <button class="btn-close-pos" type="button"
+            data-id="${pos.id}"
+            data-symbol="${escapeHtml(pos.symbol)}"
+            data-entry="${pos.entry_price}">Close</button>
+        </td>
+      </tr>`;
+  }).join("");
+
+  tbody.querySelectorAll(".btn-close-pos").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      closePosition(btn.dataset.id, btn.dataset.symbol, parseFloat(btn.dataset.entry), btn)
+    );
+  });
+
+  const { total, priced, count } = unrealizedSummary(positions);
+  $("positionsMeta").textContent =
+    `${count} open · ${priced}/${count} marked · ${fmtSignedMoney(total)} open P&L`;
+}
+
 async function loadPortfolio() {
   try {
     const res = await fetch(`${API}/portfolio/`);
-    const p = await res.json();
-    document.getElementById("pAvailable").textContent = fmtMoney(p.available_capital);
-    const pnlEl = document.getElementById("pPnl");
-    pnlEl.textContent = (p.total_realized_pnl >= 0 ? "+" : "") + fmtMoney(p.total_realized_pnl);
-    pnlEl.className = "value mono " + (p.total_realized_pnl >= 0 ? "pos" : "neg");
-    document.getElementById("pWinRate").textContent = p.win_rate_pct + "%";
-
-    const list = document.getElementById("openPositions");
-    if (p.open_positions.length === 0) {
-      list.innerHTML = `<p class="no-positions">No open positions.</p>`;
-    } else {
-      list.innerHTML = p.open_positions.map(pos => `
-        <div class="position-row">
-          <div>
-            <div class="pname">${pos.symbol.replace(".NS", "")}</div>
-            <div class="pmeta">${pos.quantity} @ ₹${pos.entry_price.toFixed(2)}</div>
-          </div>
-          <button class="close-link" data-id="${pos.id}" data-symbol="${pos.symbol}" data-entry="${pos.entry_price}">Close</button>
-        </div>
-      `).join("");
-      list.querySelectorAll(".close-link").forEach(btn => {
-        btn.addEventListener("click", () => closePosition(btn.dataset.id, btn.dataset.symbol, parseFloat(btn.dataset.entry)));
-      });
-    }
+    state.portfolio = await res.json();
+    renderKpis();
+    renderPositions();
   } catch (e) {
-    showToast("Couldn't load portfolio.");
+    showToast("Couldn't load portfolio.", "error");
   }
 }
 
+async function loadHistory() {
+  try {
+    const res = await fetch(`${API}/portfolio/history`);
+    if (!res.ok) throw new Error("history unavailable");
+    state.history = await res.json();
+    renderHistory();
+  } catch (e) {
+    $("historyBody").innerHTML =
+      `<tr><td colspan="7" class="tbl-empty">Couldn't load trade history.</td></tr>`;
+  }
+}
+
+function renderHistory() {
+  const tbody = $("historyBody");
+  const rows = state.history || [];
+
+  $("tabHistoryCount").textContent = rows.length;
+  $("historyMeta").textContent = `${rows.length} closed trade${rows.length === 1 ? "" : "s"}`;
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `
+      <tr><td colspan="7" class="tbl-empty">
+        <strong>No closed trades yet</strong>
+        Trades appear here once a target, stop or end-of-day square-off closes them.
+      </td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows.map((pos) => `
+    <tr>
+      <td class="sym" data-label="Symbol">${shortSymbol(pos.symbol)}</td>
+      <td class="num mono" data-label="Qty">${pos.quantity}</td>
+      <td class="num mono" data-label="Entry">${fmtPrice(pos.entry_price)}</td>
+      <td class="num mono" data-label="Exit">${fmtPrice(pos.exit_price)}</td>
+      <td class="num mono ${pnlClass(pos.realized_pnl)}" data-label="Realized P&L">${fmtSignedMoney(pos.realized_pnl)}</td>
+      <td data-label="Outcome">${outcomeTag(pos.status)}</td>
+      <td class="mono" data-label="Closed">${fmtDateTime(pos.closed_at)}</td>
+    </tr>`).join("");
+}
+
+/* ------------------------------ shadow ledger ----------------------------- */
+function renderShadowLedger() {
+  const tbody = $("shadowLedgerBody");
+  const { entries = [], open_count = 0, closed_count = 0 } = state.ledger || {};
+
+  $("ledgerOpenCount").textContent = open_count;
+  $("ledgerClosedCount").textContent = closed_count;
+  $("ledgerShownCount").textContent = entries.length;
+  $("tabLedgerCount").textContent = entries.length;
+
+  if (entries.length === 0) {
+    tbody.innerHTML = `
+      <tr><td colspan="9" class="tbl-empty">
+        <strong>No shadow entries yet</strong>
+        Every qualifying signal is logged here on the next scan during market hours.
+      </td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = entries.map((entry) => {
+    const isOpen = (entry.status || "").toUpperCase() === "OPEN";
+    const pnl = toNumber(entry.pnl);
+    return `
+      <tr>
+        <td class="sym" data-label="Symbol">${shortSymbol(entry.symbol)}</td>
+        <td data-label="Tier"><span class="tag ${entry.tier === "INSTITUTIONAL" ? "green" : "amber"}">${escapeHtml(entry.tier)}</span></td>
+        <td data-label="Status"><span class="tag ${isOpen ? "cyan" : ""}">${isOpen ? "Open" : "Closed"}</span></td>
+        <td class="num mono" data-label="Entry">${fmtPrice(entry.entry_price)}</td>
+        <td class="num mono" data-label="Exit">${entry.exit_price === null ? "—" : fmtPrice(entry.exit_price)}</td>
+        <td class="num mono ${pnlClass(pnl)}" data-label="P&L">${pnl === null ? "—" : fmtSignedMoney(pnl)}</td>
+        <td class="num mono ${pnlClass(entry.pnl_pct)}" data-label="P&L %">${entry.pnl_pct === null || entry.pnl_pct === undefined ? "—" : fmtPct(entry.pnl_pct, { sign: true })}</td>
+        <td data-label="Exit reason">${entry.exit_reason ? `<span class="tag ${entry.exit_reason === "SL_HIT" ? "red" : entry.exit_reason === "TARGET_HIT" ? "green" : ""}">${escapeHtml(entry.exit_reason)}</span>` : "—"}</td>
+        <td class="num mono" data-label="Held">${entry.holding_time_minutes === null || entry.holding_time_minutes === undefined ? "—" : entry.holding_time_minutes + "m"}</td>
+      </tr>`;
+  }).join("");
+}
+
+async function loadShadowLedger() {
+  try {
+    const res = await fetch(`${API}/shadow-ledger/`);
+    if (!res.ok) throw new Error("ledger unavailable");
+    state.ledger = await res.json();
+    renderShadowLedger();
+  } catch (e) {
+    const tbody = $("shadowLedgerBody");
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="9" class="tbl-empty">Couldn't load the shadow ledger.</td></tr>`;
+    }
+  }
+}
+
+/* -------------------------------- watchlist ------------------------------- */
+function renderWatchlist() {
+  const rows = (state.prices || []).filter((p) => p.asset_type === state.activeWatchTab);
+  const tbody = $("watchlistBody");
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" class="tbl-empty">Waiting for quotes…</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows.map((p) => {
+    const up = p.change_pct >= 0;
+    return `
+      <tr>
+        <td class="sym" data-label="Symbol">${shortSymbol(p.symbol)}</td>
+        <td class="num mono" data-label="LTP">${fmtPrice(p.last_price)}</td>
+        <td class="num mono chg ${up ? "up" : "down"}" data-label="Change">${up ? "+" : ""}${Number(p.change_pct).toFixed(2)}%</td>
+        <td class="num mono" data-label="Volume">${Number(p.volume || 0).toLocaleString("en-IN")}</td>
+      </tr>`;
+  }).join("");
+}
+
+async function loadPrices() {
+  try {
+    const res = await fetch(`${API}/prices/`);
+    const data = await res.json();
+    state.prices = data.prices || [];
+    renderWatchlist();
+    // Live quotes also mark open positions to market.
+    renderPositions();
+    renderKpis();
+  } catch (e) { /* keep the last snapshot until the next tick */ }
+}
+
+document.querySelectorAll(".wtab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".wtab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    state.activeWatchTab = tab.dataset.tab;
+    renderWatchlist();
+  });
+});
+
+/* ------------------------------ trade actions ----------------------------- */
 async function openPosition(signalId, btnEl) {
-  btnEl.disabled = true; btnEl.textContent = "Opening…";
+  btnEl.disabled = true;
+  btnEl.textContent = "Opening…";
   try {
     const res = await fetch(`${API}/portfolio/positions/open`, {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -937,18 +1493,18 @@ async function openPosition(signalId, btnEl) {
     showToast("Position opened.");
     await loadPortfolio();
   } catch (e) {
-    showToast(e.message);
+    showToast(e.message, "error");
   } finally {
-    btnEl.disabled = false; btnEl.textContent = "Open Paper Position";
+    btnEl.disabled = false;
+    btnEl.textContent = "Open Paper Position";
   }
 }
 
 async function openCandidatePosition(sig, btnEl) {
-  // Developing-tier (4-5/6) cards aren't persisted by the scanner — unlike
-  // openPosition() above, there's no existing signal_id to reference yet.
-  // This sends the full computed payload; the backend persists it as a
-  // signal_history row (tier=DEVELOPING) and opens the position in one step.
-  btnEl.disabled = true; btnEl.textContent = "Opening…";
+  // Developing-tier cards aren't persisted by the scanner, so this sends the
+  // full computed payload; the backend persists it and opens the position.
+  btnEl.disabled = true;
+  btnEl.textContent = "Opening…";
   try {
     const payload = {
       symbol: sig.symbol,
@@ -978,16 +1534,18 @@ async function openCandidatePosition(sig, btnEl) {
     showToast("Developing-tier position opened.");
     await loadPortfolio();
   } catch (e) {
-    showToast(e.message);
+    showToast(e.message, "error");
   } finally {
-    btnEl.disabled = false; btnEl.textContent = "Open Paper Position (Developing)";
+    btnEl.disabled = false;
+    btnEl.textContent = "Open Paper Position (Developing)";
   }
 }
 
-async function closePosition(positionId, symbol, fallbackPrice) {
+async function closePosition(positionId, symbol, fallbackPrice, btnEl) {
+  if (btnEl) btnEl.disabled = true;
   try {
-    const row = [...watchlistData.STOCK, ...watchlistData.ETF].find(p => p.symbol === symbol);
-    const exitPrice = row ? row.last_price : fallbackPrice;
+    const live = ltpFor(symbol);
+    const exitPrice = live !== null ? live : fallbackPrice;
     const res = await fetch(`${API}/portfolio/positions/${positionId}/close?exit_price=${exitPrice}`, { method: "POST" });
     if (!res.ok) {
       const err = await res.json();
@@ -995,133 +1553,95 @@ async function closePosition(positionId, symbol, fallbackPrice) {
     }
     showToast("Position closed.");
     await loadPortfolio();
+    await loadHistory();
   } catch (e) {
-    showToast(e.message);
+    showToast(e.message, "error");
+  } finally {
+    if (btnEl) btnEl.disabled = false;
   }
 }
 
-// ---------------- Watchlist ----------------
-function renderWatchlist() {
-  const rows = watchlistData[activeTab] || [];
-  const tbody = document.getElementById("watchlistBody");
-  if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--faint); padding:16px;">Waiting for prices…</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = rows.map(p => {
-    const up = p.change_pct >= 0;
-    return `<tr>
-      <td>${p.symbol.replace(".NS", "")}</td>
-      <td class="num">₹${p.last_price.toFixed(2)}</td>
-      <td class="num chg ${up ? "up" : "down"}">${up ? "+" : ""}${p.change_pct.toFixed(2)}%</td>
-    </tr>`;
-  }).join("");
-}
-
-async function loadPrices() {
+/* --------------------------------- scanning -------------------------------- */
+async function scanNow() {
+  const btn = $("scanBtn");
+  btn.disabled = true;
+  const original = btn.textContent;
+  btn.textContent = "Scanning…";
   try {
-    const res = await fetch(`${API}/prices/`);
+    const res = await fetch(`${API}/signals/scan-now`, { method: "POST" });
     const data = await res.json();
-    watchlistData.STOCK = data.prices.filter(p => p.asset_type === "STOCK");
-    watchlistData.ETF = data.prices.filter(p => p.asset_type === "ETF");
-    renderWatchlist();
-  } catch (e) { /* ticker stays stale until next tick */ }
-}
-
-document.querySelectorAll(".wtab").forEach(tab => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".wtab").forEach(t => t.classList.remove("active"));
-    tab.classList.add("active");
-    activeTab = tab.dataset.tab;
-    renderWatchlist();
-  });
-});
-
-// ---------------- Shadow Ledger (UI-ready; wire endpoint when available) ----------------
-// NOTE: No confirmed backend route was provided for shadow-ledger data, so this
-// intentionally does not guess an endpoint that might not exist. The panel and
-// its markup are fully built — point loadShadowLedger() at the real route
-// (e.g. `${API}/shadow-ledger/`) and it will render automatically. Fails silently
-// (no toast spam) until then, matching the "zero backend changes" constraint.
-function renderShadowLedger(entries) {
-  const tbody = document.getElementById("shadowLedgerBody");
-  if (!entries || entries.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="ledger-empty">No forward-tested entries yet.</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = entries.map(e => {
-    const isOpen = (e.status || "").toUpperCase() === "OPEN";
-    const pnl = e.pnl ?? e.realized_pnl;
-    const pnlColor = pnl == null ? "var(--faint)" : (pnl >= 0 ? "var(--emerald)" : "var(--rose)");
-    const pnlText = pnl == null ? "—" : (pnl >= 0 ? "+" : "") + Number(pnl).toFixed(2);
-    return `<tr>
-      <td class="sym mono">${(e.symbol || "—").replace(".NS", "")}</td>
-      <td><span class="status-pill ${isOpen ? "status-open" : "status-closed"}">${isOpen ? "OPEN" : "CLOSED"}</span></td>
-      <td class="mono">₹${Number(e.entry_price ?? 0).toFixed(2)} → ${e.exit_price != null ? "₹" + Number(e.exit_price).toFixed(2) : "—"}</td>
-      <td class="num mono" style="color:${pnlColor}">${pnlText}</td>
-      <td>${e.exit_reason ? `<span class="loss-tag">${e.exit_reason}</span>` : "—"}</td>
-    </tr>`;
-  }).join("");
-}
-
-async function loadShadowLedger() {
-  try {
-    const res = await fetch(`${API}/shadow-ledger/`);
-    if (!res.ok) throw new Error("not connected");
-    const data = await res.json();
-    renderShadowLedger(data.entries || data);
+    renderSignals(data.signals || [], data.developing_signals || []);
+    $("lastScanText").textContent = "Last scan: " + fmtTime(data.scan_timestamp);
+    await Promise.all([loadDiagnostics(), loadPortfolio(), loadHistory(), loadShadowLedger()]);
+    showToast("Scan complete.");
   } catch (e) {
-    const tbody = document.getElementById("shadowLedgerBody");
-    if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="ledger-empty">Shadow ledger endpoint not yet connected.</td></tr>`;
+    showToast("Scan failed — check the server logs.", "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
   }
 }
 
-// ---------------- WebSocket live push ----------------
+/* --------------------------------- realtime -------------------------------- */
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}${API}/signals/ws`);
-  ws.onopen = () => { wsConnected = true; updateSystemHealth(); };
+  ws.onopen = () => { state.wsConnected = true; updateSystemHealth(); };
   ws.onmessage = (event) => {
-    const msg = JSON.parse(event.data);
+    let msg;
+    try { msg = JSON.parse(event.data); } catch { return; }
     if (msg.type === "new_signal") {
-      loadSignals(); // simplest correct approach — re-pull the full current list
+      loadSignals();
       loadDiagnostics();
-      showToast(`New signal: ${msg.data.symbol.replace(".NS", "")}`);
+      if (msg.data?.symbol) showToast(`New signal: ${msg.data.symbol.replace(/\.NS$/, "")}`);
     }
   };
-  ws.onclose = () => { wsConnected = false; updateSystemHealth(); setTimeout(connectWS, 4000); }; // auto-reconnect
+  ws.onclose = () => {
+    state.wsConnected = false;
+    updateSystemHealth();
+    setTimeout(connectWS, 4000);
+  };
 }
 
-// ---------------- Wiring ----------------
-document.getElementById("scanBtn").addEventListener("click", scanNow);
-document.getElementById("refreshBtn").addEventListener("click", () => {
-  loadMarketStatus(); loadSignals(); loadPrices(); loadPortfolio(); loadDiagnostics();
+/* ---------------------------------- wiring --------------------------------- */
+$("scanBtn").addEventListener("click", scanNow);
+$("refreshBtn").addEventListener("click", () => {
+  loadMarketStatus();
+  loadSignals();
+  loadPrices();
+  loadPortfolio();
+  loadHistory();
+  loadShadowLedger();
+  loadDiagnostics();
 });
-document.getElementById("logoutBtn").addEventListener("click", async () => {
+$("logoutBtn").addEventListener("click", async () => {
   try {
     const response = await fetch(`${API}/auth/logout`, { method: "POST" });
     if (response.ok) window.location.replace("/login");
-    else showToast("Could not sign out.");
+    else showToast("Could not sign out.", "error");
   } catch {
-    showToast("Could not sign out.");
+    showToast("Could not sign out.", "error");
   }
 });
 
 tickClock();
-setInterval(tickClock, 1000);
 loadMarketStatus();
 loadSignals();
 loadPrices();
 loadPortfolio();
-loadDiagnostics();
+loadHistory();
 loadShadowLedger();
+loadDiagnostics();
 connectWS();
 
+setInterval(tickClock, 1000);
 setInterval(loadMarketStatus, 15000);
 setInterval(loadPrices, 30000);
 setInterval(loadSignals, 60000);
 setInterval(loadDiagnostics, 60000);
 setInterval(loadShadowLedger, 60000);
+setInterval(loadPortfolio, 60000);
+setInterval(loadHistory, 120000);
 </script>
 </body>
 </html>

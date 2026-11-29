@@ -6,16 +6,19 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Sign in · Signal Deck</title>
   <style>
-    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0B0F19; color: #E8EEF7; }
-    main { width: min(360px, calc(100vw - 40px)); padding: 28px; background: #1E293B; border: 1px solid #334155; border-radius: 12px; }
-    h1 { margin: 0 0 8px; font-size: 22px; }
-    p { color: #93A1B8; line-height: 1.5; }
-    label { display: block; margin: 22px 0 7px; color: #93A1B8; font-size: 13px; }
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0A0E14; color: #E6EDF7; }
+    main { width: min(360px, calc(100vw - 40px)); padding: 26px; background: #11161F; border: 1px solid #232B38; border-radius: 10px; }
+    h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
+    p { color: #94A3B8; line-height: 1.5; font-size: 13px; }
+    label { display: block; margin: 22px 0 7px; color: #94A3B8; font-size: 12px; letter-spacing: 0.02em; }
     input, button { width: 100%; box-sizing: border-box; border-radius: 7px; font: inherit; }
-    input { padding: 11px; border: 1px solid #334155; background: #0B0F19; color: #E8EEF7; }
-    button { margin-top: 14px; padding: 11px; border: 0; background: #22D3EE; color: #04141A; font-weight: 700; cursor: pointer; }
-    #error { min-height: 1.4em; color: #FB7185; font-size: 13px; }
+    input { padding: 11px; border: 1px solid #232B38; background: #0A0E14; color: #E6EDF7; font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+    input:focus-visible { outline: 2px solid #38BDF8; outline-offset: 1px; border-color: #38BDF8; }
+    button { margin-top: 14px; padding: 11px; border: 0; background: #38BDF8; color: #04141A; font-weight: 700; cursor: pointer; }
+    button:hover { background: #5CC9FA; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    #error { min-height: 1.4em; color: #F43F5E; font-size: 12.5px; margin-bottom: 0; }
   </style>
 </head>
 <body>

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, desc
 from datetime import datetime
 
 from app.db.session import get_db
@@ -37,6 +37,24 @@ async def get_portfolio(db: AsyncSession = Depends(get_db)):
         open_positions=open_positions,
         closed_positions_today=closed_today,
     )
+
+
+@router.get("/history", response_model=list[PositionResponse])
+async def get_trade_history(limit: int = 100, db: AsyncSession = Depends(get_db)):
+    """Closed paper trades, newest first — for the dashboard's Trade History view.
+
+    Read-only and intentionally narrow: unlike get_portfolio() (which returns
+    only today's closes for the daily summary), this spans the whole history
+    so the tab isn't empty on a quiet day.
+    """
+    limit = max(1, min(limit, 500))
+    result = await db.execute(
+        select(Position)
+        .where(Position.status != "OPEN")
+        .order_by(desc(Position.closed_at), desc(Position.id))
+        .limit(limit)
+    )
+    return result.scalars().all()
 
 
 @router.post("/positions/open", response_model=PositionResponse)
