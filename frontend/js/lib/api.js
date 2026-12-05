@@ -67,6 +67,8 @@ export const api = {
 
   /* --- paper portfolio (existing endpoints) --- */
   portfolio: () => request("/portfolio/"),
+  portfolioValuation: () => request("/portfolio/valuation"),
+  closePosition: (id) => request(`/portfolio/positions/${id}/close`, { method: "POST" }),
   tradeHistory: (limit = 100) => request(`/portfolio/history?limit=${limit}`),
 
   /* --- shadow ledger (existing read-only endpoint) --- */
@@ -75,6 +77,7 @@ export const api = {
   /* --- backtesting (existing read-only listing endpoints) --- */
   backtestRuns: (limit = 20) => request(`/backtest/runs?limit=${limit}`),
   backtestRun: (id) => request(`/backtest/runs/${id}`),
+  analyticsPerformance: () => request("/analytics/performance"),
 };
 
 /* Documented-but-missing endpoints, surfaced in the UI instead of faked. */
@@ -86,6 +89,5 @@ export const UNAVAILABLE_ENDPOINTS = [
   { path: "GET /api/indicators/{symbol}", why: "Indicators are computed inside the scan, not exposed per symbol." },
   { path: "GET /api/watchlist", why: "The watchlist is static server config, not a user-owned list." },
   { path: "GET /api/strategies", why: "Strategies are code (six rules), not a database-backed catalogue." },
-  { path: "GET /api/analytics/performance", why: "No historical equity curve; only per-trade history is stored." },
   { path: "GET /api/notifications", why: "Notification module not implemented yet." },
 ];

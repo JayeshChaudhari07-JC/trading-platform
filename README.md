@@ -358,3 +358,21 @@ note at the top of this file).
   the feed, but neither one makes the underlying 6-rule filter itself less
   selective — that's intentional. Don't mistake "more cards visible" for
   "signals are easier to qualify"; the institutional bar hasn't moved.
+
+## Final end-to-end audit status
+
+- Test suite: **78 passed** (pytest, SQLite test database with Alembic migrations).
+- Added `tests/test_end_to_end_audit.py` covering signal lifecycle, shadow trading lifecycle and persistence, market-data resolution states, portfolio valuation, analytics edge cases, and server-side close alias.
+- Market data provider: Yahoo Finance via `app/services/data_fetcher.py` (no credentials required).
+- `resolve_market_exit_price` ignores client-supplied exit prices; handles unavailable, stale, invalid, and missing prices.
+- Close endpoints record execution price, timestamp, and price source; slippage metadata recorded when configured.
+- Frontend JS syntax checks passed for all files under `frontend/js`.
+- Responsive CSS updated for 390px-and-below viewports.
+- PostgreSQL end-to-end migration testing is **blocked**: no PostgreSQL server (`pg_ctl`/`psql`) is installed in this environment; only the `asyncpg` client library is available. SQLite migration chain is exercised by the test suite.
+- No production database changes, migrations, deployments, or secret changes were performed.
+
+## Database backup and restore
+
+- SQLite (local/test): copy the database file identified by `DATABASE_URL` while the app is stopped, or use `.backup` via the `sqlite3` CLI.
+- PostgreSQL (production): use `pg_dump -Fc "$DATABASE_URL" > jayu.dump` and restore with `pg_restore -d "$DATABASE_URL" jayu.dump`. Always take a backup immediately before running `alembic upgrade head`.
+- Migrations are owned by Alembic; never run `create_all` or hand-edit production schema.

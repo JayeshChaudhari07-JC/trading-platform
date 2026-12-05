@@ -486,3 +486,12 @@
   .diag-rule { grid-template-columns: 1fr; gap: 2px; }
   .signal__prices { grid-template-columns: repeat(3, 1fr); }
 }
+
+@media (max-width: 390px) {
+  .content { padding: var(--sp-2); }
+  .card { padding: var(--sp-3); }
+  .page-head h1 { font-size: var(--fs-18); }
+  .signal__prices { grid-template-columns: 1fr; }
+  .grid--4 { grid-template-columns: 1fr; }
+  .stat-strip { grid-template-columns: 1fr; }
+}

@@ -16,6 +16,9 @@ class PositionResponse(BaseModel):
     realized_pnl: float | None
     opened_at: datetime
     closed_at: datetime | None
+    exit_price_source: str | None = None
+    exit_price_fetched_at: datetime | None = None
+    exit_slippage_bps: float | None = None
 
 
 class PortfolioResponse(BaseModel):
@@ -27,6 +30,25 @@ class PortfolioResponse(BaseModel):
     win_rate_pct: float
     open_positions: list[PositionResponse]
     closed_positions_today: list[PositionResponse]
+
+
+class PositionValuationResponse(BaseModel):
+    """Mark-to-market valuation for one open paper position."""
+    id: int
+    symbol: str
+    quantity: int
+    entry_price: float
+    current_price: float | None = None
+    unrealized_pnl: float | None = None
+    unrealized_pnl_pct: float | None = None
+    price_available: bool = False
+    price_error: str | None = None
+
+
+class PortfolioValuationResponse(BaseModel):
+    open_positions: list[PositionValuationResponse]
+    total_unrealized_pnl: float
+    positions_with_price: int
 
 
 class OpenPositionRequest(BaseModel):

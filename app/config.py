@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     SCAN_INTERVAL_MINUTES: int = 5
     DEFAULT_VIRTUAL_CAPITAL: float = 500_000.0
 
+    # Paper-trading market-close controls. Slippage is applied only when
+    # EXIT_SLIPPAGE_BPS is greater than zero; a zero value means the fetched
+    # market price is used unchanged. MAX_MARKET_PRICE_AGE_SECONDS rejects
+    # stale prices so a close cannot be recorded against an old quote.
+    EXIT_SLIPPAGE_BPS: float = 0.0
+    MAX_MARKET_PRICE_AGE_SECONDS: int = 1800
+
     # Curated liquid NSE F&O universe (~115 symbols), organized by sector.
     #
     # HONESTY NOTE: NSE reviews F&O eligibility quarterly (stocks are added
@@ -55,7 +62,7 @@ class Settings(BaseSettings):
 
         # IT & Technology
         "TCS.NS", "INFY.NS", "HCLTECH.NS", "WIPRO.NS", "TECHM.NS",
-        "LTIM.NS", "PERSISTENT.NS", "COFORGE.NS", "MPHASIS.NS", "OFSS.NS",
+        "LTTS.NS", "PERSISTENT.NS", "COFORGE.NS", "MPHASIS.NS", "OFSS.NS",
 
         # Energy, Oil & Gas, Power
         "RELIANCE.NS", "ONGC.NS", "IOC.NS", "BPCL.NS", "GAIL.NS",
@@ -67,7 +74,7 @@ class Settings(BaseSettings):
         "SAIL.NS", "NMDC.NS", "NATIONALUM.NS", "JINDALSTEL.NS",
 
         # Autos & Auto Ancillaries
-        "MARUTI.NS", "TATAMOTORS.NS", "M&M.NS", "BAJAJ-AUTO.NS", "EICHERMOT.NS",
+        "MARUTI.NS", "TMCV.NS", "M&M.NS", "BAJAJ-AUTO.NS", "EICHERMOT.NS",
         "TVSMOTOR.NS", "HEROMOTOCO.NS", "ASHOKLEY.NS", "BOSCHLTD.NS", "MOTHERSON.NS",
         "BALKRISIND.NS", "APOLLOTYRE.NS", "EXIDEIND.NS",
 

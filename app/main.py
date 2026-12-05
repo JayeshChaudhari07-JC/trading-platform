@@ -204,7 +204,7 @@ async def require_authenticated_session(request: Request, call_next):
             headers={"Cache-Control": "no-store"},
         )
 
-    if request.url.path in ("/health", "/api/auth/login", "/api/auth/logout") or _is_public_path(
+    if request.url.path in ("/health", "/health/db", "/api/auth/login", "/api/auth/logout") or _is_public_path(
         request.url.path, request.method
     ):
         response = await call_next(request)
@@ -264,6 +264,22 @@ async def dashboard():
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+@app.get("/health/db")
+async def health_db_check():
+    """Read-only database connectivity check (no schema details exposed)."""
+    try:
+        from sqlalchemy import text
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        return {"status": "ok"}
+    except Exception:  # noqa: BLE001
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error"},
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 @app.get("/{full_path:path}", include_in_schema=False)

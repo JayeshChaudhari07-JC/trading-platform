@@ -23,5 +23,11 @@ class Position(Base):
     exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
 
+    # Execution metadata for market-sourced closes. NULL for legacy rows and
+    # auto-exits that predate this field; auto-exits now populate source too.
+    exit_price_source: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    exit_price_fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    exit_slippage_bps: Mapped[float | None] = mapped_column(Float, nullable=True)
+
     opened_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

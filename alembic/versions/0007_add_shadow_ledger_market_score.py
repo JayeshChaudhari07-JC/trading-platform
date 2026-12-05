@@ -8,7 +8,7 @@ shadow ledger entry captures the full breakdown from day one instead of
 being permanently missing one field for anything written before a future
 fix. Purely additive: one new nullable column, no existing row touched.
 
-Revision ID: 0007_add_shadow_ledger_market_score
+Revision ID: 0007_shadow_ledger_market_score
 Revises: 0006_add_phase3_fields
 Create Date: 2026-08-11
 
@@ -16,7 +16,7 @@ Create Date: 2026-08-11
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0007_add_shadow_ledger_market_score"
+revision = "0007_shadow_ledger_market_score"
 down_revision = "0006_add_phase3_fields"
 branch_labels = None
 depends_on = None

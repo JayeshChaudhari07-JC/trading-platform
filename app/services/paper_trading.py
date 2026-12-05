@@ -14,6 +14,8 @@ from app.services.exit_logic import (
     last_close,
     resolve_exit,
 )
+from app.services.data_fetcher import fetch_all
+from app.services.indicators import chart_result_to_df
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -39,6 +41,77 @@ def calculate_quantity(available_capital: float, entry_price: float) -> int:
     if entry_price <= 0:
         return 0
     return int(available_capital // entry_price)
+
+
+async def resolve_market_exit_price(symbol: str) -> dict:
+    """Resolve a server-side market price for closing a paper position.
+
+    Returns a dict with keys ``price``, ``fetched_at``, ``source`` and
+    ``error``. ``price`` is None when no usable price could be obtained or
+    the latest available quote is too stale/invalid.
+    """
+    from datetime import timezone
+    import math
+
+    try:
+        fetched = await fetch_all([symbol], interval="15m", rng="1d")
+    except Exception as exc:  # noqa: BLE001
+        return {"price": None, "fetched_at": None, "source": None, "error": f"Market data request failed: {exc}"}
+
+    if not fetched:
+        return {"price": None, "fetched_at": None, "source": None, "error": "No market data returned"}
+
+    item = fetched[0]
+    if item.get("error"):
+        return {"price": None, "fetched_at": None, "source": None, "error": str(item["error"])}
+
+    df = chart_result_to_df(item.get("raw"))
+    if df is None or len(df) == 0:
+        return {"price": None, "fetched_at": None, "source": None, "error": "No usable price candles"}
+
+    last = df.iloc[-1]
+    try:
+        price = float(last["close"])
+    except (TypeError, ValueError):
+        return {"price": None, "fetched_at": None, "source": None, "error": "Invalid market price"}
+    if not math.isfinite(price) or price <= 0:
+        return {"price": None, "fetched_at": None, "source": None, "error": "Invalid market price"}
+
+    fetched_at = last["timestamp"]
+    try:
+        import pandas as pd
+    except Exception:  # noqa: BLE001
+        pd = None
+    if pd is not None and isinstance(fetched_at, pd.Timestamp):
+        fetched_at = fetched_at.to_pydatetime()
+    if getattr(fetched_at, "tzinfo", None) is not None:
+        fetched_at = fetched_at.astimezone(timezone.utc).replace(tzinfo=None)
+
+    now = datetime.utcnow()
+    age_seconds = (now - fetched_at).total_seconds() if fetched_at is not None else None
+    if age_seconds is not None and age_seconds > settings.MAX_MARKET_PRICE_AGE_SECONDS:
+        return {
+            "price": None,
+            "fetched_at": fetched_at,
+            "source": None,
+            "error": f"Market price is stale ({int(age_seconds)}s old)",
+        }
+
+    slippage_bps = settings.EXIT_SLIPPAGE_BPS
+    execution_price = price
+    source = "MARKET_PRICE"
+    if slippage_bps and slippage_bps > 0:
+        execution_price = round(price * (1 - (slippage_bps / 10000.0)), 2)
+        source = "MARKET_PRICE_WITH_SLIPPAGE"
+
+    return {
+        "price": execution_price,
+        "fetched_at": fetched_at,
+        "source": source,
+        "error": None,
+        "slippage_bps": slippage_bps if slippage_bps and slippage_bps > 0 else None,
+        "raw_price": price,
+    }
 
 
 async def open_candidate_position(db: AsyncSession, candidate: dict) -> Position | None:
@@ -99,12 +172,23 @@ async def open_position(db: AsyncSession, signal: SignalHistory) -> Position | N
     return position
 
 
-async def close_position(db: AsyncSession, position: Position, exit_price: float, outcome: str) -> Position:
+async def close_position(
+    db: AsyncSession,
+    position: Position,
+    exit_price: float,
+    outcome: str,
+    price_source: str | None = None,
+    price_fetched_at: datetime | None = None,
+    slippage_bps: float | None = None,
+) -> Position:
     pnl = round((exit_price - position.entry_price) * position.quantity, 2)
     position.exit_price = exit_price
     position.realized_pnl = pnl
     position.status = outcome
     position.closed_at = datetime.utcnow()
+    position.exit_price_source = price_source
+    position.exit_price_fetched_at = price_fetched_at
+    position.exit_slippage_bps = slippage_bps
 
     portfolio = await get_or_create_portfolio(db)
     portfolio.available_capital += (position.quantity * exit_price)
@@ -119,7 +203,10 @@ async def close_position(db: AsyncSession, position: Position, exit_price: float
 
 
 async def _close_position_atomic(db: AsyncSession, position: Position,
-                                 exit_price: float, outcome: str) -> bool:
+                                 exit_price: float, outcome: str,
+                                 price_source: str | None = None,
+                                 price_fetched_at: datetime | None = None,
+                                 slippage_bps: float | None = None) -> bool:
     """Closes one position exactly once, however many scans race to do it.
 
     The guard is a single conditional UPDATE — `WHERE id = ? AND status =
@@ -138,7 +225,15 @@ async def _close_position_atomic(db: AsyncSession, position: Position,
     result = await db.execute(
         update(Position)
         .where(Position.id == position.id, Position.status == "OPEN")
-        .values(exit_price=exit_price, realized_pnl=pnl, status=outcome, closed_at=closed_at)
+        .values(
+            exit_price=exit_price,
+            realized_pnl=pnl,
+            status=outcome,
+            closed_at=closed_at,
+            exit_price_source=price_source,
+            exit_price_fetched_at=price_fetched_at,
+            exit_slippage_bps=slippage_bps,
+        )
         .execution_options(synchronize_session=False)
     )
     if result.rowcount == 0:
@@ -202,17 +297,23 @@ async def resolve_open_positions(db: AsyncSession, batch_15m: dict,
 
         hit = resolve_exit(candles, position.opened_at, position.target, position.stop_loss)
         if hit:
-            outcome, exit_price, _exit_ts = hit
+            outcome, exit_price, exit_ts = hit
+            price_source = "AUTO_EXIT"
         elif eod:
             tail = last_close(candles)
             if tail is None:
                 continue
             exit_price = tail[0]
             outcome = "EOD_EXIT"
+            exit_ts = tail[1]
+            price_source = "EOD_SQUAREOFF"
         else:
             continue
 
-        if not await _close_position_atomic(db, position, exit_price, outcome):
+        if not await _close_position_atomic(
+            db, position, exit_price, outcome,
+            price_source=price_source, price_fetched_at=exit_ts,
+        ):
             continue  # already closed by a concurrent scan
 
         closed.append({

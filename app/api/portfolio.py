@@ -6,8 +6,23 @@ from datetime import datetime
 from app.db.session import get_db
 from app.models.position import Position
 from app.models.signal import SignalHistory
-from app.schemas.portfolio import PortfolioResponse, OpenPositionRequest, OpenCandidateRequest, PositionResponse
-from app.services.paper_trading import open_position, close_position, get_or_create_portfolio, open_candidate_position
+from app.schemas.portfolio import (
+    PortfolioResponse,
+    OpenPositionRequest,
+    OpenCandidateRequest,
+    PositionResponse,
+    PortfolioValuationResponse,
+    PositionValuationResponse,
+)
+from app.services.data_fetcher import fetch_all
+from app.services.indicators import chart_result_to_df
+from app.services.paper_trading import (
+    open_position,
+    close_position,
+    get_or_create_portfolio,
+    open_candidate_position,
+    resolve_market_exit_price,
+)
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
@@ -84,8 +99,71 @@ async def open_candidate(payload: OpenCandidateRequest, db: AsyncSession = Depen
     return position
 
 
-@router.post("/positions/{position_id}/close", response_model=PositionResponse)
-async def close_existing_position(position_id: int, exit_price: float, db: AsyncSession = Depends(get_db)):
+@router.get("/valuation", response_model=PortfolioValuationResponse)
+async def get_portfolio_valuation(db: AsyncSession = Depends(get_db)):
+    """Mark-to-market valuation of open paper positions using live prices.
+
+    Prices come from the same market-data provider as the scanner. A
+    position whose price cannot be fetched is reported with
+    ``price_available=False`` and a null P&L rather than being dropped, so
+    the UI can show why a number is missing instead of silently hiding it.
+    """
+    result = await db.execute(select(Position).where(Position.status == "OPEN"))
+    open_positions = result.scalars().all()
+
+    symbols = list(dict.fromkeys(p.symbol for p in open_positions))
+    price_map: dict[str, float] = {}
+    error_map: dict[str, str] = {}
+    if symbols:
+        fetched = await fetch_all(symbols, interval="15m", rng="1d")
+        for item in fetched:
+            symbol = item["symbol"]
+            df = chart_result_to_df(item.get("raw"))
+            if df is None or len(df) == 0:
+                error_map[symbol] = item.get("error") or "No price data available"
+                continue
+            price_map[symbol] = round(float(df.iloc[-1]["close"]), 2)
+
+    valuations: list[PositionValuationResponse] = []
+    total_unrealized = 0.0
+    with_price = 0
+    for position in open_positions:
+        current_price = price_map.get(position.symbol)
+        if current_price is None:
+            valuations.append(PositionValuationResponse(
+                id=position.id,
+                symbol=position.symbol,
+                quantity=position.quantity,
+                entry_price=position.entry_price,
+                price_available=False,
+                price_error=error_map.get(position.symbol, "Price unavailable"),
+            ))
+            continue
+
+        unrealized = round((current_price - position.entry_price) * position.quantity, 2)
+        cost_basis = position.entry_price * position.quantity
+        unrealized_pct = round((unrealized / cost_basis) * 100, 2) if cost_basis else 0.0
+        total_unrealized += unrealized
+        with_price += 1
+        valuations.append(PositionValuationResponse(
+            id=position.id,
+            symbol=position.symbol,
+            quantity=position.quantity,
+            entry_price=position.entry_price,
+            current_price=current_price,
+            unrealized_pnl=unrealized,
+            unrealized_pnl_pct=unrealized_pct,
+            price_available=True,
+        ))
+
+    return PortfolioValuationResponse(
+        open_positions=valuations,
+        total_unrealized_pnl=round(total_unrealized, 2),
+        positions_with_price=with_price,
+    )
+
+
+async def _close_position_at_market(position_id: int, db: AsyncSession) -> Position:
     result = await db.execute(select(Position).where(Position.id == position_id))
     position = result.scalar_one_or_none()
     if position is None:
@@ -93,4 +171,32 @@ async def close_existing_position(position_id: int, exit_price: float, db: Async
     if position.status != "OPEN":
         raise HTTPException(400, "Position already closed")
 
-    return await close_position(db, position, exit_price, "MANUALLY_CLOSED")
+    resolution = await resolve_market_exit_price(position.symbol)
+    if resolution["price"] is None:
+        raise HTTPException(503, resolution["error"] or "Market price unavailable")
+
+    return await close_position(
+        db,
+        position,
+        float(resolution["price"]),
+        "MANUALLY_CLOSED",
+        price_source=resolution["source"],
+        price_fetched_at=resolution["fetched_at"],
+        slippage_bps=resolution.get("slippage_bps"),
+    )
+
+
+@router.post("/positions/{position_id}/close", response_model=PositionResponse)
+async def close_existing_position(position_id: int, db: AsyncSession = Depends(get_db)):
+    """Close an open paper position at the server-resolved market price.
+
+    The endpoint intentionally does not accept an exit price from the
+    client. Any legacy ``exit_price`` query parameter is ignored.
+    """
+    return await _close_position_at_market(position_id, db)
+
+
+@router.post("/positions/{position_id}/close-at-market", response_model=PositionResponse)
+async def close_position_at_market(position_id: int, db: AsyncSession = Depends(get_db)):
+    """Explicit alias for the server-side market close path."""
+    return await _close_position_at_market(position_id, db)
