@@ -1,28 +1,84 @@
 """Central settings for the single-service deployment."""
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import field_validator
+
+
+def _normalize_database_url(v: str) -> str:
+    """Normalize a database URL for SQLAlchemy's asyncpg driver.
+
+    - ``postgres://`` / ``postgresql://`` -> ``postgresql+asyncpg://``
+    - asyncpg-incompatible query params (``sslmode``, ``channel_binding``)
+      are stripped; ``sslmode`` is translated via ``_database_connect_args``.
+    - SQLite and already-asyncpg URLs are returned unchanged (apart from
+      param stripping for asyncpg URLs).
+    """
+    if v.startswith("postgres://"):
+        v = v.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif v.startswith("postgresql://") and "+asyncpg" not in v:
+        v = v.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    if "+asyncpg" in v:
+        parsed = urlparse(v)
+        params = [
+            (k, val)
+            for k, val in parse_qsl(parsed.query)
+            if k.lower() not in ("sslmode", "channel_binding")
+        ]
+        v = urlunparse(
+            (parsed.scheme, parsed.netloc, parsed.path, parsed.params, urlencode(params), parsed.fragment)
+        )
+    return v
+
+
+def _database_connect_args(v: str) -> dict:
+    """Derive asyncpg connect_args from a (possibly raw) database URL."""
+    if "+asyncpg" not in v and not v.startswith(("postgres://", "postgresql://")):
+        return {}
+    parsed = urlparse(v)
+    query = dict(parse_qsl(parsed.query))
+    sslmode = query.get("sslmode")
+    if sslmode is None:
+        return {}
+    mode = sslmode.lower()
+    if mode == "disable":
+        return {"ssl": False}
+    if mode in ("require", "verify-ca", "verify-full"):
+        return {"ssl": mode}
+    return {"ssl": True}
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     DATABASE_URL: str
+    # asyncpg connection arguments derived from DATABASE_URL (e.g. ssl settings
+    # translated from a managed provider's sslmode query parameter). Empty for
+    # SQLite and standard PostgreSQL URLs that need no extra arguments.
+    DATABASE_CONNECT_ARGS: dict = {}
     ENVIRONMENT: str = "production"
     AUTH_PASSWORD_HASH: str | None = None
     AUTH_SESSION_SECRET: str | None = None
 
-    @field_validator("DATABASE_URL")
+    @model_validator(mode="before")
     @classmethod
-    def _normalize_db_url(cls, v: str) -> str:
-        """Render (and most managed Postgres providers) hand out URLs as
-        postgres:// or postgresql://, but SQLAlchemy's async engine needs
-        the asyncpg driver explicitly in the scheme. Normalize automatically
-        so deployment doesn't break on this easy-to-miss detail."""
-        if v.startswith("postgres://"):
-            return v.replace("postgres://", "postgresql+asyncpg://", 1)
-        if v.startswith("postgresql://") and "+asyncpg" not in v:
-            return v.replace("postgresql://", "postgresql+asyncpg://", 1)
-        return v
+    def _prepare_database(cls, data):
+        """Normalize DATABASE_URL for asyncpg and split out connection args.
+
+        Managed providers such as Neon hand out URLs containing query params
+        that asyncpg does not understand (``sslmode``, ``channel_binding``).
+        We strip those from the URL and translate ``sslmode=require`` into
+        ``connect_args={"ssl": "require"}`` so the existing SQLAlchemy async
+        engine keeps working unchanged. SQLite and ordinary PostgreSQL URLs
+        are left untouched.
+        """
+        if isinstance(data, dict):
+            raw = data.get("DATABASE_URL")
+            if isinstance(raw, str):
+                data["DATABASE_URL"] = _normalize_database_url(raw)
+                data["DATABASE_CONNECT_ARGS"] = _database_connect_args(raw)
+        return data
 
     SCAN_INTERVAL_MINUTES: int = 5
     DEFAULT_VIRTUAL_CAPITAL: float = 500_000.0

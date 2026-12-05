@@ -19,3 +19,10 @@ auth_test_local.db
 # Review artifacts
 previews/
 screenshots/
+.neon
+node_modules/
+
+# Neon CLI tooling (not required by the Python app)
+neon.ts
+package.json
+package-lock.json
