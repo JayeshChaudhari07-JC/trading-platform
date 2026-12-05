@@ -4,9 +4,12 @@ from pathlib import Path
 import asyncio
 import logging
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+
+from urllib.parse import quote
 
 from app.config import settings
 from app.db.session import AsyncSessionLocal
@@ -28,6 +31,40 @@ from app.models import signal, portfolio, position, price_cache, backtest, shado
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+# ---- Stage 2: static SPA assets + public allowlist ----
+FRONTEND_DIR = BASE_DIR.parent / "frontend"
+FRONTEND_INDEX = FRONTEND_DIR / "index.html"
+if not FRONTEND_INDEX.is_file():
+    raise RuntimeError(
+        "frontend/index.html is missing — Stage 2 requires the frontend/ "
+        "directory to be present in the deployment."
+    )
+
+# Public (anonymous) GET/HEAD routes only. POST/PUT/PATCH/DELETE to these
+# paths still require authentication (see _is_public_path).
+PUBLIC_GET_PATHS = frozenset({
+    "/", "/features", "/trading-indicators", "/ai-signals", "/strategies",
+    "/market-scanner", "/pricing", "/brokers", "/about", "/contact", "/faq",
+    "/terms", "/privacy", "/risk-disclosure",
+    "/login", "/register", "/forgot-password",
+})
+PUBLIC_PREFIXES = ("/styles/", "/js/")
+
+# Paths that are never the SPA shell.
+RESERVED_EXACT = {"/docs", "/redoc", "/openapi.json"}
+
+
+def _is_public_path(path: str, method: str) -> bool:
+    if method not in ("GET", "HEAD"):
+        return False
+    if path in PUBLIC_GET_PATHS:
+        return True
+    return any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES)
+
+
+def _is_reserved(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/") or path in RESERVED_EXACT
 logger = logging.getLogger("nse_platform.startup")
 
 
@@ -149,6 +186,11 @@ app = FastAPI(
 
 app.include_router(api_router)
 
+# Stage 2: serve the reviewed SPA assets from sub-prefixes only. Never mount
+# at "/" — that would shadow /api, /docs and /openapi.json.
+app.mount("/styles", StaticFiles(directory=str(FRONTEND_DIR / "styles")), name="styles")
+app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="js")
+
 
 @app.middleware("http")
 async def require_authenticated_session(request: Request, call_next):
@@ -162,7 +204,9 @@ async def require_authenticated_session(request: Request, call_next):
             headers={"Cache-Control": "no-store"},
         )
 
-    if request.url.path in ("/health", "/login", "/api/auth/login", "/api/auth/logout"):
+    if request.url.path in ("/health", "/api/auth/login", "/api/auth/logout") or _is_public_path(
+        request.url.path, request.method
+    ):
         response = await call_next(request)
         if request.url.path != "/health":
             response.headers["Cache-Control"] = "no-store"
@@ -185,9 +229,11 @@ async def require_authenticated_session(request: Request, call_next):
         request.cookies.get(SESSION_COOKIE_NAME),
         settings.AUTH_SESSION_SECRET,
     ):
-        if request.method == "GET" and request.url.path == "/":
+        if request.method in ("GET", "HEAD") and (
+            request.url.path == "/app" or request.url.path.startswith("/app/")
+        ):
             return RedirectResponse(
-                "/login",
+                f"/login?next={quote(request.url.path)}",
                 status_code=303,
                 headers={"Cache-Control": "no-store"},
             )
@@ -204,17 +250,28 @@ async def require_authenticated_session(request: Request, call_next):
 
 
 @app.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    """Serves the single-password sign-in page."""
-    return templates.TemplateResponse(request, "login.html")
+async def login_page():
+    """Serves the SPA shell (sign-in view is client-side)."""
+    return FileResponse(FRONTEND_INDEX, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request):
-    """Serves the entire dashboard — single HTML file, no build step."""
-    return templates.TemplateResponse(request, "index.html")
+async def dashboard():
+    """Serves the SPA shell (public marketing site)."""
+    return FileResponse(FRONTEND_INDEX, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def spa_shell(full_path: str):
+    """SPA deep-link support: serve the shell for known routes, 404 otherwise."""
+    path = "/" + full_path
+    if _is_reserved(path):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if path in PUBLIC_GET_PATHS or path == "/app" or path.startswith("/app/"):
+        return FileResponse(FRONTEND_INDEX, headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Not Found")

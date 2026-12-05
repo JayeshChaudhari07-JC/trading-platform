@@ -80,15 +80,96 @@ def test_malformed_session_token_base64_is_rejected(malformed_signature):
 
 def test_protected_routes_require_login_and_health_is_minimal(auth_context):
     auth_client, _, _, _ = auth_context
-    dashboard = auth_client.get("/")
-    assert dashboard.status_code == 303
-    assert dashboard.headers["location"] == "/login"
+    # Public marketing + auth pages are anonymous (Stage 2).
+    assert auth_client.get("/").status_code == 200
+    assert auth_client.get("/features").status_code == 200
+    # Workspace deep links redirect to login, preserving the target.
+    assert auth_client.get("/app").status_code == 303
+    assert auth_client.get("/app").headers["location"] == "/login?next=/app"
     assert auth_client.get("/api/signals/market-status").status_code == 401
     assert auth_client.get("/docs").status_code == 401
 
     health = auth_client.get("/health")
     assert health.status_code == 200
     assert health.json() == {"status": "ok"}
+
+
+def test_public_marketing_routes_and_assets_are_served(auth_context):
+    auth_client, _, _, _ = auth_context
+    public_paths = (
+        "/", "/features", "/trading-indicators", "/ai-signals", "/strategies",
+        "/market-scanner", "/pricing", "/brokers", "/about", "/contact", "/faq",
+        "/terms", "/privacy", "/risk-disclosure", "/login", "/register",
+        "/forgot-password",
+    )
+    for path in public_paths:
+        response = auth_client.get(path)
+        assert response.status_code == 200, path
+        assert "text/html" in response.headers.get("content-type", ""), path
+
+    for path, content_type in (
+        ("/styles/tokens.css", "text/css"),
+        ("/js/main.js", "text/javascript"),
+    ):
+        response = auth_client.get(path)
+        assert response.status_code == 200, path
+        assert content_type in response.headers.get("content-type", ""), path
+
+
+def test_workspace_deep_links_redirect_and_unknown_routes_are_404(auth_context):
+    auth_client, _, _, _ = auth_context
+    for path in ("/app", "/app/history", "/app/signals/RELIANCE.NS"):
+        response = auth_client.get(path)
+        assert response.status_code == 303, path
+        assert response.headers["location"] == f"/login?next={path}", path
+
+    # Unauthenticated unknown routes are gated by auth (401), not 404.
+    assert auth_client.get("/this-route-does-not-exist").status_code == 401
+    assert auth_client.get("/api/nope").status_code == 401
+
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert auth_client.get(path).status_code == 401, path
+
+
+def test_public_allowlist_is_get_head_only(auth_context):
+    auth_client, _, _, _ = auth_context
+    # A write to a public marketing path must not bypass authentication.
+    # Send a same-origin Origin so the CSRF guard is not what rejects it.
+    response = auth_client.post("/features", headers={"Origin": "http://testserver"})
+    assert response.status_code in (401, 404, 405), response.status_code
+
+
+def test_all_spa_routes_serve_shell_when_authenticated(auth_context):
+    auth_client, password, _, _ = auth_context
+    login = auth_client.post(
+        "/api/auth/login",
+        json={"password": password},
+        headers={"Origin": "http://testserver"},
+    )
+    assert login.status_code == 200
+
+    spa_routes = (
+        "/", "/features", "/trading-indicators", "/ai-signals", "/strategies",
+        "/market-scanner", "/pricing", "/brokers", "/about", "/contact", "/faq",
+        "/terms", "/privacy", "/risk-disclosure", "/login", "/register",
+        "/forgot-password", "/app", "/app/signals", "/app/signals/RELIANCE.NS",
+        "/app/charts", "/app/indicators", "/app/scanner", "/app/strategies",
+        "/app/backtesting", "/app/diagnostics", "/app/positions", "/app/history",
+        "/app/portfolio", "/app/watchlist", "/app/analytics", "/app/profile",
+        "/app/settings", "/app/broker-linking", "/app/cashback", "/app/wallet",
+        "/app/withdrawals", "/app/partner", "/app/referrals",
+        "/app/notifications", "/app/admin", "/app/admin/users",
+        "/app/admin/brokers", "/app/admin/audit",
+    )
+    assert len(spa_routes) == 44, len(spa_routes)
+    for path in spa_routes:
+        response = auth_client.get(path)
+        assert response.status_code == 200, path
+        assert "text/html" in response.headers.get("content-type", ""), path
+
+    # Authenticated unknown route -> genuine 404 (not a 200 shell).
+    unknown = auth_client.get("/this-route-does-not-exist")
+    assert unknown.status_code == 404
 
 
 def test_login_sets_http_only_cookie_and_unlocks_dashboard(auth_context):
