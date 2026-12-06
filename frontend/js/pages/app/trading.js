@@ -288,78 +288,88 @@ export function WatchlistPage() {
   const loadPage = pageLoader();
   const body = el("div");
   const statsRow = el("div", { class: "stat-grid" });
+  let filter = "ALL";
+  let query = "";
 
-  (async () => {
-    const prices = await loadPage(() => api.prices(), () => ({ prices: demoPrices }));
-    const rows = (prices.data?.prices || []).slice();
-    if (!rows.length) { body.replaceChildren(prices.source === "auth" ? authState() : errorState(prices.error)); return; }
+  const addInput = el("input", { class: "input", placeholder: "Add symbol (e.g. TCS.NS)", style: { maxWidth: "200px", height: "32px" } });
 
-    const gainers = rows.filter((r) => r.change_pct > 0).length;
-    const losers = rows.filter((r) => r.change_pct < 0).length;
-    const etfs = rows.filter((r) => r.asset_type === "ETF").length;
-
-    statsRow.replaceChildren(
-      stat({ label: "Instruments", value: String(rows.length), meta: `${etfs} ETFs`, source: prices.source, accent: true }),
-      stat({ label: "Advancing", value: String(gainers), meta: "last candle vs prior", source: prices.source }),
-      stat({ label: "Declining", value: String(losers), meta: "last candle vs prior", source: prices.source }),
-      stat({ label: "Unchanged", value: String(rows.length - gainers - losers), meta: "flat", source: prices.source }),
-    );
-
-    let filter = "ALL";
-    let query = "";
+  const draw = (items) => {
+    const filtered = (items || [])
+      .filter((it) => filter === "ALL" || (it.quote && (it.quote.change_pct > 0 ? "GAINER" : "LOSER") === filter))
+      .filter((it) => !query || it.symbol.toLowerCase().includes(query.toLowerCase()));
     const tableSlot = el("div");
-
-    const draw = () => {
-      const filtered = rows
-        .filter((r) => filter === "ALL" || r.asset_type === filter)
-        .filter((r) => !query || r.symbol.toLowerCase().includes(query.toLowerCase()))
-        .sort((a, b) => b.change_pct - a.change_pct);
-      tableSlot.replaceChildren(
-        filtered.length
-          ? table({
-              columns: [
-                { label: "Symbol", render: (r) => el("span", { class: "sym" }, r.symbol.replace(".NS", ""), el("small", {}, r.asset_type)) },
-                { label: "Last", align: "right", render: (r) => el("span", { class: "mono" }, inr(r.last_price)) },
-                { label: "Change", align: "right", render: (r) => el("span", { class: `mono ${tone(r.change_pct)}` }, pct(r.change_pct)) },
-                { label: "Volume", align: "right", render: (r) => el("span", { class: "mono" }, Number(r.volume || 0).toLocaleString("en-IN")) },
-                { label: "Quote time", render: (r) => el("span", { class: "small dim" }, timeOnly(r.timestamp)) },
-              ],
-              rows: filtered,
-            })
-          : emptyState({ title: "No instruments match", text: "Clear the search or pick a different asset class.", iconName: "search" }),
-      );
-    };
+    tableSlot.replaceChildren(
+      filtered.length
+        ? table({
+            columns: [
+              { label: "Symbol", render: (it) => el("span", { class: "sym" }, it.symbol.replace(".NS", ""), el("small", {}, it.notes || "")) },
+              { label: "Last", align: "right", render: (it) => el("span", { class: "mono" }, it.quote && it.quote.last_price != null ? inr(it.quote.last_price) : EM_DASH) },
+              { label: "Change", align: "right", render: (it) => el("span", { class: `mono ${tone(it.quote?.change_pct)}` }, it.quote && it.quote.change_pct != null ? pct(it.quote.change_pct) : EM_DASH) },
+              { label: "Volume", align: "right", render: (it) => el("span", { class: "mono" }, it.quote && it.quote.volume != null ? Number(it.quote.volume).toLocaleString("en-IN") : EM_DASH) },
+              { label: "Source", render: (it) => dataTag(it.quote?.source || "live") },
+              { label: "", align: "right", render: (it) => el("button", { class: "btn btn--sm btn--ghost", onclick: async () => {
+                try { await api.watchlistRemove(it.symbol); await reload(); } catch (e) { alert(e.message || "Remove failed"); }
+              } }, "Remove") },
+            ],
+            rows: filtered,
+          })
+        : emptyState({ title: "No watchlist items", text: "Add a symbol to start tracking quotes.", iconName: "search" }),
+    );
 
     body.replaceChildren(
       card({
-        title: "Universe snapshot",
-        subtitle: "The watchlist is server-side configuration, not a user-editable list",
-        source: prices.source,
+        title: "Watchlist",
+        subtitle: "Persisted server-side. Quotes are delayed (Yahoo Finance).",
+        source: (items && items[0]?.quote?.source) || "live",
         actions: [
-          segmented([{ id: "ALL", label: "All" }, { id: "STOCK", label: "Stocks" }, { id: "ETF", label: "ETFs" }], {
-            active: "ALL", onChange: (id) => { filter = id; draw(); },
-          }),
-          el("input", { class: "input", placeholder: "Search…", style: { maxWidth: "180px", height: "32px" }, oninput: (e) => { query = e.target.value; draw(); } }),
+          el("input", { class: "input", placeholder: "Search…", style: { maxWidth: "160px", height: "32px" }, oninput: (e) => { query = e.target.value; draw(items); } }),
         ],
         body: tableSlot,
         flush: true,
-        foot: el("div", { class: "row-between wrap" },
-          el("span", { class: "small muted" }, "Quotes are the last two 15-minute candles from the scanner's data source."),
-          el("button", { class: "btn btn--sm", disabled: true, title: "Editing the watchlist requires a persisted user-level model" }, icon("plus"), "Add symbol"),
+        foot: el("div", { class: "row-between wrap", style: { gap: "8px" } },
+          el("div", { class: "row", style: { gap: "8px" } },
+            addInput,
+            el("button", { class: "btn btn--sm btn--primary", onclick: async () => {
+              try { await api.watchlistAdd(addInput.value.trim()); addInput.value = ""; await reload(); }
+              catch (e) { alert(e.message || "Add failed"); }
+            } }, icon("plus"), "Add"),
+          ),
+          el("span", { class: "xs dim" }, "Symbol validation uses the market-data provider."),
         ),
       }),
-      notice(el("span", {}, el("b", {}, "Why you cannot edit this list: "), "the universe lives in server configuration (app/config.py) and is shared. A personal watchlist needs a per-user table, which does not exist yet."), "warn"),
     );
-    draw();
-  })();
+  };
+
+  const reload = async () => {
+    body.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
+    statsRow.replaceChildren(el("div", { class: "skeleton skeleton--block" }));
+    const res = await loadPage(() => api.watchlistQuotes(), () => ({ items: [] }));
+    const items = res.data?.items || [];
+    const gainers = items.filter((it) => (it.quote?.change_pct || 0) > 0).length;
+    const losers = items.filter((it) => (it.quote?.change_pct || 0) < 0).length;
+    statsRow.replaceChildren(
+      stat({ label: "Instruments", value: String(items.length), meta: "watchlist", source: res.source, accent: true }),
+      stat({ label: "Advancing", value: String(gainers), meta: "last candle", source: res.source }),
+      stat({ label: "Declining", value: String(losers), meta: "last candle", source: res.source }),
+      stat({ label: "Unchanged", value: String(items.length - gainers - losers), meta: "flat", source: res.source }),
+    );
+    if (res.source === "error" || !items.length) {
+      body.replaceChildren(res.source === "auth" ? authState() : (items.length ? null : emptyState({ title: "Watchlist empty", text: "Add a symbol to start tracking.", iconName: "search" })));
+      if (items.length) draw(items);
+      return;
+    }
+    draw(items);
+  };
+
+  setTimeout(reload);
 
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Watchlist", description: "Current quotes for every instrument in the scanning universe." }),
+    pageHead({ title: "Watchlist", description: "Your persisted watchlist with live (delayed) quotes." }),
     statsRow,
     body,
   );
 }
-
+PY
 /* ==================== ANALYTICS ==================== */
 export function AnalyticsPage() {
   const loadPage = pageLoader();

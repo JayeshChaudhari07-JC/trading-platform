@@ -8,55 +8,77 @@ import { candles, levelLadder, lineChart } from "../../lib/charts.js";
 
 /* ==================== ADVANCED CHARTS ==================== */
 export function ChartsPage() {
+  const loadPage = pageLoader();
   const canvasSlot = el("div");
+  const volumeSlot = el("div");
   const infoSlot = el("div");
-  const symbol = "RELIANCE.NS";
+  let symbol = "RELIANCE.NS";
+  let interval = "15m";
   let overlay = "vwap";
 
-  const rows = demoCandles(96, 2878);
-  const closes = rows.map((r) => r.close);
-  const ema = (values, period) => {
-    const k = 2 / (period + 1);
-    let prev = values[0];
-    return values.map((v) => (prev = v * k + prev * (1 - k)));
-  };
-  const sma = (values, period) => values.map((_, i) => {
-    if (i < period - 1) return values[i];
-    const slice = values.slice(i - period + 1, i + 1);
-    return slice.reduce((a, b) => a + b, 0) / period;
-  });
-  const vwapSeries = (() => {
-    let pv = 0, vol = 0;
-    return rows.map((r) => { const typical = (r.high + r.low + r.close) / 3; pv += typical * r.volume; vol += r.volume; return pv / vol; });
-  })();
+  const symbolInput = el("input", { class: "input", value: symbol, style: { maxWidth: "160px", height: "32px" } });
+  const intervalSeg = segmented(
+    ["1m", "5m", "15m", "1h", "1d"].map((i) => ({ id: i, label: i })),
+    { active: interval, onChange: (id) => { interval = id; draw(); } }
+  );
+  const overlaySeg = segmented(
+    [{ id: "vwap", label: "VWAP" }, { id: "ema", label: "EMA" }, { id: "sma", label: "SMA" }, { id: "all", label: "All" }],
+    { active: overlay, onChange: (id) => { overlay = id; draw(); } }
+  );
 
-  const draw = () => {
-    const overlays = [];
-    if (overlay === "vwap") overlays.push({ key: "vwap", label: "VWAP", values: vwapSeries, color: "#5b8dff", width: 1.7, fill: false });
-    if (overlay === "ema") overlays.push({ key: "ema", label: "EMA 20", values: ema(closes, 20), color: "#f5b23c", width: 1.7, fill: false });
-    if (overlay === "sma") overlays.push({ key: "sma", label: "SMA 20", values: sma(closes, 20), color: "#c084fc", width: 1.7, fill: false });
-    if (overlay === "all") {
-      overlays.push({ key: "vwap", label: "VWAP", values: vwapSeries, color: "#5b8dff", width: 1.5, fill: false });
-      overlays.push({ key: "ema", label: "EMA 20", values: ema(closes, 20), color: "#f5b23c", width: 1.5, fill: false });
-      overlays.push({ key: "sma", label: "SMA 20", values: sma(closes, 20), color: "#c084fc", width: 1.5, fill: false });
+  const draw = async () => {
+    canvasSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
+    volumeSlot.replaceChildren();
+    infoSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
+
+    const [candlesRes, indRes] = await Promise.all([
+      loadPage(() => api.marketCandles(symbol, interval), () => null),
+      loadPage(() => api.indicators(symbol, interval), () => null),
+    ]);
+
+    const series = candlesRes.data;
+    if (!series || candlesRes.source === "error" || !series.candles || !series.candles.length) {
+      canvasSlot.replaceChildren(errorState(candlesRes.error || "No candle data"));
+      infoSlot.replaceChildren(notice(el("span", {}, el("b", {}, "No candles. "), "The provider returned no data for this symbol/interval, or the request failed."), "warn"));
+      return;
     }
+
+    const rows = series.candles.map((c) => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }));
+    const closes = rows.map((r) => r.close);
+    const vwapSeries = (() => {
+      let pv = 0, vol = 0;
+      return rows.map((r) => {
+        const typical = (r.high + r.low + r.close) / 3;
+        pv += typical * r.volume; vol += r.volume;
+        return vol ? pv / vol : typical;
+      });
+    })();
+    const ema = (values, period) => {
+      const k = 2 / (period + 1);
+      let prev = values[0];
+      return values.map((v) => (prev = v * k + prev * (1 - k)));
+    };
+    const sma = (values, period) => values.map((_, i) => {
+      if (i < period - 1) return values[i];
+      const slice = values.slice(i - period + 1, i + 1);
+      return slice.reduce((a, b) => a + b, 0) / period;
+    });
+
+    const overlays = [];
+    if (overlay === "vwap" || overlay === "all") overlays.push({ key: "vwap", label: "VWAP", values: vwapSeries, color: "#5b8dff", width: 1.7, fill: false });
+    if (overlay === "ema" || overlay === "all") overlays.push({ key: "ema", label: "EMA 20", values: ema(closes, 20), color: "#f5b23c", width: 1.7, fill: false });
+    if (overlay === "sma" || overlay === "all") overlays.push({ key: "sma", label: "SMA 20", values: sma(closes, 20), color: "#c084fc", width: 1.7, fill: false });
 
     canvasSlot.replaceChildren(
       el("div", { class: "chart-frame" },
         el("div", { class: "row-between", style: { marginBottom: "10px" } },
-          el("div", { class: "row" },
+          el("div", { class: "row", style: { gap: "8px", alignItems: "center" } },
             el("span", { class: "strong" }, symbol.replace(".NS", "")),
-            el("span", { class: "badge" }, "15m"),
-            dataTag("demo"),
+            el("span", { class: "badge" }, interval),
+            dataTag(series.source),
+            series.is_stale ? badge("Stale", "warn") : null,
           ),
-          el("div", { class: "row", style: { gap: "10px" } },
-            el("div", { class: "chart-toolrail" },
-              el("button", { type: "button", title: "Crosshair" }, icon("plus")),
-              el("button", { type: "button", title: "Measure" }, icon("scale")),
-              el("button", { type: "button", title: "Reset zoom" }, icon("refresh")),
-            ),
-            el("span", { class: "xs dim" }, "Illustrative candles"),
-          ),
+          el("span", { class: "xs dim" }, `${rows.length} candles`),
         ),
         el("div", { class: "chart-box" }, candles(rows, { width: 760, height: 300, formatY: (v) => v.toFixed(0) })),
         overlays.length
@@ -70,52 +92,61 @@ export function ChartsPage() {
           el("div", { class: "chart-legend" },
             ...overlays.map((o) => el("span", {}, el("i", { style: { background: o.color } }), o.label)),
           ),
-          el("span", { class: "xs dim" }, "96 synthetic candles · not market data"),
+          el("span", { class: "xs dim" }, series.source === "live" ? "Fetched this request" : `${series.source} data — not real-time`),
         ),
       ),
     );
 
+    volumeSlot.replaceChildren(
+      el("div", { class: "card", style: { marginTop: "12px" } },
+        el("div", { class: "card__head" }, el("div", {}, el("div", { class: "card__title" }, "Volume"), el("div", { class: "card__sub" }, "Per-candle volume from the same series"))),
+        el("div", { class: "chart-box" }, barChart(rows.map((r, i) => ({ label: i % 5 === 0 ? String(i) : "", value: r.volume, color: r.close >= r.open ? "#34e5a4" : "#ff6b7a" })), { width: 760, height: 120, formatY: (v) => (v / 1000).toFixed(0) + "k" })),
+      ),
+    );
+
+    const ind = indRes.data;
+    const indRows = (ind && ind.indicators) ? ind.indicators : {};
     infoSlot.replaceChildren(
       card({
-        title: "Chart data availability",
-        body: el("div", { class: "stack", style: { gap: "12px" } },
-          notice(el("span", {}, el("b", {}, "No candle endpoint exists. "), "Candles are stored in the price cache for backtesting, but there is no API that returns OHLCV for a chart. This preview uses synthetic candles so the interface can be reviewed."), "warn"),
-          el("div", { class: "small muted" }, "To make this view real, the backend needs a read-only endpoint such as ", el("code", { class: "mono" }, "GET /api/market/candles/{symbol}?interval=15m&from=…&to=…"), " backed by the existing price-cache table. Until then, no live chart is claimed."),
-          el("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } },
-            badge("Candles", "warn"), badge("Overlays", "warn"), badge("Drawing tools", "warn"), badge("Replay", "warn")),
+        title: "Market data & indicators",
+        body: el("div", { class: "stack", style: { gap: "10px" } },
+          el("div", { class: "row-between" }, el("span", { class: "small muted" }, "Source"), dataTag(series.source)),
+          el("div", { class: "row-between" }, el("span", { class: "small muted" }, "Freshness"), el("span", { class: "small" }, series.is_stale ? "Stale" : "Fresh")),
+          ind && ind.insufficient_history ? notice(el("span", {}, "Insufficient history for indicators on this interval."), "warn") : null,
+          Object.keys(indRows).length
+            ? el("div", { class: "grid grid--2", style: { gap: "6px" } },
+                ...Object.entries(indRows).slice(0, 12).map(([k, v]) => el("div", { class: "row-between" },
+                  el("span", { class: "xs dim" }, k), el("span", { class: "mono xs" }, v == null ? "—" : (typeof v === "number" ? v.toFixed(2) : String(v)))
+                ))
+              )
+            : el("div", { class: "small muted" }, "No indicator snapshot available."),
         ),
-      }),
-      card({
-        title: "Price ladder",
-        subtitle: "Synthetic levels from the demo series",
-        body: el("div", { class: "chart-box" }, levelLadder([
-          { label: "Target", value: closes[closes.length - 1] + 28, tone: "#34e5a4" },
-          { label: "Resistance", value: closes[closes.length - 1] + 14, tone: "#f5b23c" },
-          { label: "Last", value: closes[closes.length - 1], tone: "#e9eff7" },
-          { label: "VWAP", value: vwapSeries[vwapSeries.length - 1], tone: "#5b8dff" },
-          { label: "Stop", value: closes[closes.length - 1] - 18, tone: "#ff6b7a" },
-        ], { width: 300 })),
       }),
     );
   };
+
+  const redrawOnSymbol = () => { symbol = symbolInput.value.trim().toUpperCase() || symbol; symbolInput.value = symbol; draw(); };
 
   setTimeout(draw);
 
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
     pageHead({
       title: "Advanced charts",
-      description: "Candles, overlays and price levels. The chart surface is complete; a candle API is not.",
-      actions: [segmented([
-        { id: "vwap", label: "VWAP" }, { id: "ema", label: "EMA" }, { id: "sma", label: "SMA" }, { id: "all", label: "All" },
-      ], { active: "vwap", onChange: (id) => { overlay = id; draw(); } })],
+      description: "OHLC candles, volume and indicator overlays from the market-data API. Data is delayed (Yahoo Finance), not real-time.",
+      actions: [overlaySeg],
     }),
+    el("div", { class: "row wrap", style: { gap: "8px", marginBottom: "8px" } },
+      el("label", { class: "small muted" }, "Symbol ", symbolInput),
+      el("button", { class: "btn btn--sm", onclick: redrawOnSymbol }, "Load"),
+      intervalSeg,
+    ),
     el("div", { class: "dash-grid" },
-      el("div", { class: "dash-col" }, canvasSlot),
+      el("div", { class: "dash-col" }, canvasSlot, volumeSlot),
       el("div", { class: "dash-col" }, infoSlot),
     ),
   );
 }
-
+PY
 /* ==================== INDICATOR LIBRARY ==================== */
 const LIBRARY = [
   { name: "VWAP", family: "Volume", status: "Active", variant: "success", detail: "Session-anchored volume-weighted average. Rule 1 requires a cross above and a two-candle hold.", source: "15m OHLCV" },
@@ -264,6 +295,39 @@ const RULE_DOCS = [
 ];
 
 export function StrategyExplorerPage() {
+  const loadPage = pageLoader();
+  const catalogueSlot = el("div");
+
+  const load = async () => {
+    catalogueSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
+    const res = await loadPage(() => api.strategies(), () => ({ strategies: [] }));
+    const list = res.data?.strategies || [];
+    if (res.source === "error" || !list.length) {
+      catalogueSlot.replaceChildren(res.source === "auth" ? authState() : notice(el("span", {}, "Strategy catalogue unavailable."), "warn"));
+      return;
+    }
+    catalogueSlot.replaceChildren(
+      card({
+        title: "Strategy catalogue",
+        subtitle: "Server-side strategies available for paper trading.",
+        source: res.source,
+        body: table({
+          columns: [
+            { label: "Name", render: (s) => el("span", { class: "strong" }, s.name || s.id) },
+            { label: "Type", render: (s) => badge(s.type || s.category || "—", "") },
+            { label: "Parameters", render: (s) => el("span", { class: "xs mono" }, s.parameters ? Object.entries(s.parameters).map(([k, v]) => `${k}=${v}`).join(", ") : (s.description || EM_DASH)) },
+            { label: "Risk/Reward", render: (s) => el("span", { class: "mono xs" }, s.risk_reward != null ? num(s.risk_reward, 2) : (s.reward_risk != null ? num(s.reward_risk, 2) : EM_DASH)) },
+            { label: "Status", render: (s) => badge(s.enabled === false ? "Disabled" : "Active", s.enabled === false ? "warn" : "success") },
+          ],
+          rows: list,
+        }),
+        flush: true,
+      }),
+    );
+  };
+
+  setTimeout(load);
+
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
     pageHead({ title: "Strategy explorer", description: "The engine is six mandatory rules, not a configurable indicator soup. Tiers are derived from how many pass." }),
     el("div", { class: "grid grid--3" },
@@ -277,6 +341,7 @@ export function StrategyExplorerPage() {
         el("div", { class: "feature__meta" }, el("span", { class: "xs dim" }, "Inputs · " + inputs)),
       )),
     ),
+    catalogueSlot,
     el("div", { class: "dash-grid" },
       el("div", { class: "dash-col" },
         card({
@@ -324,6 +389,7 @@ export function StrategyExplorerPage() {
     ),
   );
 }
+PY
 
 function exitRow(label, text) {
   return el("div", {},

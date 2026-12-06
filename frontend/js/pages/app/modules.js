@@ -313,33 +313,63 @@ export function ReferralsPage() {
 }
 
 export function NotificationsPage() {
-  const rows = [
-    ["Signal generated", "In-app only, via the signals websocket while the dashboard is open", "Available", "success"],
-    ["Position closed", "Visible after refresh from the portfolio API", "Read-only", ""],
-    ["Email / push delivery", "Requires an email or push provider and a preference store", "Not built", "warn"],
-    ["Notification history", "No persistence table exists", "Not built", "warn"],
-  ];
-  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Notifications", description: "What the platform can tell you today, and what it cannot.", actions: [badge("Partial", "warn")] }),
-    el("div", { class: "card card--flush" },
-      table({
-        columns: [
-          { label: "Event", render: (r) => el("span", { class: "strong" }, r[0]) },
-          { label: "Mechanism", render: (r) => el("span", { class: "small muted" }, r[1]) },
-          { label: "Status", render: (r) => badge(r[2], r[3]) },
-        ],
-        rows: rows.map((r, i) => ({ ...r, id: i, 0: r[0], 1: r[1], 2: r[2], 3: r[3] })),
+  const loadPage = pageLoader();
+  const body = el("div");
+  const statsRow = el("div", { class: "stat-grid" });
+
+  const reload = async () => {
+    body.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
+    const res = await loadPage(() => api.alerts(), () => ({ alerts: [] }));
+    const alerts = res.data?.alerts || res.data || [];
+    const list = Array.isArray(alerts) ? alerts : [];
+    if (res.source === "error") {
+      body.replaceChildren(res.source === "auth" ? authState() : errorState(res.error));
+      return;
+    }
+    if (!list.length) {
+      body.replaceChildren(emptyState({ title: "No alerts", text: "Create an alert to track a symbol condition.", iconName: "bell" }));
+      return;
+    }
+    const enabled = list.filter((a) => a.enabled !== false).length;
+    statsRow.replaceChildren(
+      stat({ label: "Alerts", value: String(list.length), meta: `${enabled} enabled`, source: res.source, accent: true }),
+      stat({ label: "Enabled", value: String(enabled), meta: "toggleable", source: res.source }),
+      stat({ label: "Disabled", value: String(list.length - enabled), meta: "paused", source: res.source }),
+      stat({ label: "Delivery", value: "None", meta: "evaluation not built", source: res.source }),
+    );
+    body.replaceChildren(
+      card({
+        title: "Alerts",
+        subtitle: "Stored server-side and toggleable. Automatic evaluation and delivery (email/push) are NOT implemented.",
+        source: res.source,
+        body: table({
+          columns: [
+            { label: "Symbol", render: (a) => el("span", { class: "sym" }, (a.symbol || "").replace(".NS", "")) },
+            { label: "Condition", render: (a) => el("span", { class: "small" }, a.condition || a.rule || a.type || EM_DASH) },
+            { label: "Threshold", render: (a) => el("span", { class: "mono xs" }, a.threshold != null ? num(a.threshold, 2) : (a.value != null ? num(a.value, 2) : EM_DASH)) },
+            { label: "Enabled", render: (a) => badge(a.enabled === false ? "Disabled" : "Enabled", a.enabled === false ? "warn" : "success") },
+            { label: "", align: "right", render: (a) => el("div", { class: "row", style: { gap: "6px" } },
+              el("button", { class: "btn btn--sm btn--ghost", onclick: async () => { try { await api.alertToggle(a.id); await reload(); } catch (e) { alert(e.message || "Toggle failed"); } } }, a.enabled === false ? "Enable" : "Disable"),
+              el("button", { class: "btn btn--sm btn--ghost", onclick: async () => { if (!confirm("Delete alert?")) return; try { await api.alertDelete(a.id); await reload(); } catch (e) { alert(e.message || "Delete failed"); } } }, "Delete"),
+            ) },
+          ],
+          rows: list,
+        }),
+        flush: true,
       }),
-    ),
-    notice(el("span", {}, el("b", {}, "No notification centre yet. "), "There is no notifications table or delivery service. Live signal updates arrive only through the websocket while a dashboard tab is open."), "warn"),
-    el("div", { class: "grid grid--3" },
-      card({ title: "Signal websocket", body: el("p", { class: "small muted" }, "Authenticated, same-origin, and gated on the session cookie. It pushes qualified signals as scans complete.") }),
-      card({ title: "Email", body: el("p", { class: "small muted" }, "No provider is configured and no address is collected. Any alert email would need both.") }),
-      card({ title: "Audit events", body: el("p", { class: "small muted" }, "Server logs record startup, migration checks and scan failures. They are not user-facing notifications.") }),
-    ),
+      notice(el("span", {}, el("b", {}, "Honest status: "), "Alerts are stored and toggleable, but automatic evaluation, email and push delivery are not implemented. Do not rely on them for notifications.")),
+    );
+  };
+
+  setTimeout(reload);
+
+  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
+    pageHead({ title: "Notifications & alerts", description: "Stored alerts and their honest delivery status.", actions: [badge("Partial", "warn")] }),
+    statsRow,
+    body,
   );
 }
-
+PY
 /* ==================== ADMIN ==================== */
 export function AdminPage() {
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
