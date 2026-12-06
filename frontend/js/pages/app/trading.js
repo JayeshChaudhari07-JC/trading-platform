@@ -369,7 +369,6 @@ export function WatchlistPage() {
     body,
   );
 }
-PY
 /* ==================== ANALYTICS ==================== */
 export function AnalyticsPage() {
   const loadPage = pageLoader();

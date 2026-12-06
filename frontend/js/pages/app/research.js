@@ -146,7 +146,6 @@ export function ChartsPage() {
     ),
   );
 }
-PY
 /* ==================== INDICATOR LIBRARY ==================== */
 const LIBRARY = [
   { name: "VWAP", family: "Volume", status: "Active", variant: "success", detail: "Session-anchored volume-weighted average. Rule 1 requires a cross above and a two-candle hold.", source: "15m OHLCV" },
@@ -440,7 +439,6 @@ export function StrategyExplorerPage() {
     ),
   );
 }
-PY
 
 function exitRow(label, text) {
   return el("div", {},

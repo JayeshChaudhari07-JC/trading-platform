@@ -369,7 +369,6 @@ export function NotificationsPage() {
     body,
   );
 }
-PY
 /* ==================== ADMIN ==================== */
 export function AdminPage() {
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
