@@ -376,6 +376,39 @@ note at the top of this file).
 - Security audit: single-password scrypt auth, HMAC session tokens, origin/CSRF check, rate limiting, HttpOnly/Secure cookies (prod), parameterized SQLAlchemy queries, no unsanitized `innerHTML` with user data, foreign-origin mutation blocked.
 - Mobile/responsive: responsive CSS for <=390px viewports; frontend JS syntax checks passed for all files under `frontend/js`.
 
+## Next release verification status (2026-12-06)
+
+Verified in this release pass:
+
+- Migration chain: `0001` → `0010_add_watchlist_alerts` applied successfully on a
+  disposable PostgreSQL 18.7 instance. All 13 expected tables present (12 app
+  tables + `alembic_version`). Downgrade to base and re-upgrade to head both
+  succeeded (rollback verified).
+- SQLite full suite: **155 passed, 1 skipped**.
+- Disposable PostgreSQL full suite: **156 passed**.
+- PostgreSQL concurrency test: **1 passed**.
+- Watchlist duplicate add returns HTTP 409; alerts CRUD and toggle verified.
+- Frontend JavaScript syntax checks: all files under `frontend/js` pass `node --check`.
+- `git diff --check`: clean.
+- Security audit: single-password scrypt auth, HMAC session tokens, origin/CSRF
+  check on writes, rate limiting on sign-in, parameterized SQLAlchemy queries,
+  no unsanitized `innerHTML` with user data, protected `/api/*` routes require a
+  valid session. No verified issues found; no destructive changes made.
+- New frontend integration: Indicator Library now includes a live indicator
+  snapshot section calling `/api/indicators/{symbol}` with source/freshness tags.
+
+Partial / not implemented (unchanged, honestly labelled in the UI):
+
+- Indicator Library's “needs tick data” indicators are not approximated from
+  candles.
+- Alert evaluation and delivery (email/push) are not implemented; alerts are
+  stored and toggleable only.
+- Backtest “New run” remains disabled (long-running POST, cache controls pending).
+- Broker linking, wallet, withdrawals, cashback, referrals, partner, admin
+  surfaces remain placeholders.
+- Render TEST deployment verification: **PENDING** (no Render API/connector
+  access from this environment). Do not treat as deployed-verified here.
+
 ## Database backup and restore
 
 - SQLite (local/test): copy the database file identified by `DATABASE_URL` while the app is stopped, or use `.backup` via the `sqlite3` CLI.
