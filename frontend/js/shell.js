@@ -236,6 +236,20 @@ function drawer() {
       el("div", { class: "sidebar__label" }, group.group),
       ...group.items.map((item) => el("a", { class: "nav-item", href: item.href, "data-nav": item.href }, icon(item.icon), item.label)),
     )),
+    // Account links are reachable from the topbar icons on desktop, but the
+    // collapsed workspace needs them inside the drawer as well.
+    el("div", { class: "mobile-drawer__foot" },
+      el("a", { class: "nav-item", href: "/app/settings" }, icon("settings"), el("span", { class: "grow truncate" }, "Account settings")),
+      el("a", { class: "nav-item", href: "/app/profile" }, icon("user"), el("span", { class: "grow truncate" }, "Profile")),
+      el("button", {
+        class: "nav-item", type: "button", style: { width: "100%" },
+        onclick: async () => {
+          try { await api.logout(); } catch { /* session may already be gone */ }
+          SESSION.authenticated = false;
+          navigate("/login");
+        },
+      }, icon("logout"), el("span", {}, "Sign out")),
+    ),
   );
   const wrap = el("div", { class: "mobile-drawer", id: "appDrawer" },
     el("div", { class: "mobile-drawer__scrim", onclick: () => closeDrawer() }),
@@ -256,16 +270,14 @@ export function renderAppShell(root, { title, subtitle, actions }) {
     el("div", { class: "shell" },
       sidebar(),
       el("div", { style: { minWidth: 0 } },
-        el("div", { class: "mobile-topbar" },
+        el("div", { class: "topbar" },
+          // One bar on every width: it turns into the mobile bar (menu instead
+          // of the crumb/title) instead of stacking a second header above it.
           el("button", {
-            class: "icon-btn", type: "button", "aria-label": "Open navigation",
+            class: "icon-btn topbar__menu", type: "button", "aria-label": "Open navigation",
             onclick: () => { drawerRef.classList.add("is-open"); document.body.classList.add("is-locked"); },
           }, icon("menu")),
-          brand("/app"),
-          el("div", { style: { marginLeft: "auto" } }, el("span", { class: "badge badge--success badge--dot" }, "Paper")),
-        ),
-        el("div", { class: "topbar" },
-          el("div", {},
+          el("div", { class: "topbar__titles" },
             el("div", { class: "topbar__crumb" }, "Workspace"),
             el("div", { class: "topbar__title", id: "topbarTitle" }, title || "Overview"),
           ),
