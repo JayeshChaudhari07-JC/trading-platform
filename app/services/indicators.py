@@ -4,9 +4,10 @@ VWAP, rolling volume average, and rolling high (for the ATR breakout rule).
 """
 import pandas as pd
 import numpy as np
-from ta.trend import EMAIndicator
+from ta.trend import EMAIndicator, MACD, ADXIndicator
 from ta.momentum import RSIIndicator
-from ta.volatility import AverageTrueRange
+from ta.volatility import AverageTrueRange, BollingerBands
+from ta.volume import VolumeWeightedAveragePrice
 
 
 def chart_result_to_df(raw_result: dict | None) -> pd.DataFrame | None:

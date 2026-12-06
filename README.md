@@ -368,8 +368,13 @@ note at the top of this file).
 - Close endpoints record execution price, timestamp, and price source; slippage metadata recorded when configured.
 - Frontend JS syntax checks passed for all files under `frontend/js`.
 - Responsive CSS updated for 390px-and-below viewports.
-- PostgreSQL end-to-end migration testing is **blocked**: no PostgreSQL server (`pg_ctl`/`psql`) is installed in this environment; only the `asyncpg` client library is available. SQLite migration chain is exercised by the test suite.
-- No production database changes, migrations, deployments, or secret changes were performed.
+- PostgreSQL end-to-end migration testing: **verified** against a disposable PostgreSQL 18.7 instance (localhost:54399, database `trading_platform_test`). Alembic revision `0009_stage_b_position_guard` confirmed; all 11 tables present. Full suite: 143 passed. Concurrency test: 1 passed. SQLite suite: 142 passed, 1 skipped. No production database changes, migrations, deployments, or secret changes were performed locally.
+- Render TEST service (`trading-platform-test.onrender.com`): auto-deployed from feature branch `freebuff/6339e8b53c2b6e4c98c93360` (commit `486c045`). `/health` and `/health/db` return 200; login UI loads; protected API returns 401 without auth; foreign-origin requests return 403.
+- Neon TEST: revision `0009_stage_b_position_guard` confirmed compatible with deployed code (no writes performed).
+- Deployed commit SHA verified via remote branch HEAD + byte-identical frontend asset (`/js/ui.js`).
+- Commit/push performed only on feature branch `freebuff/6339e8b53c2b6e4c98c93360`; `main` untouched (`fd7eb8d`).
+- Security audit: single-password scrypt auth, HMAC session tokens, origin/CSRF check, rate limiting, HttpOnly/Secure cookies (prod), parameterized SQLAlchemy queries, no unsanitized `innerHTML` with user data, foreign-origin mutation blocked.
+- Mobile/responsive: responsive CSS for <=390px viewports; frontend JS syntax checks passed for all files under `frontend/js`.
 
 ## Database backup and restore
 

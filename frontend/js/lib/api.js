@@ -78,6 +78,33 @@ export const api = {
   backtestRuns: (limit = 20) => request(`/backtest/runs?limit=${limit}`),
   backtestRun: (id) => request(`/backtest/runs/${id}`),
   analyticsPerformance: () => request("/analytics/performance"),
+
+  /* --- market data (new) --- */
+  marketIntervals: () => request("/market/intervals"),
+  marketCandles: (symbol, interval = "15m") => request(`/market/candles/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(interval)}`),
+  marketQuote: (symbol, interval = "15m") => request(`/market/quote/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(interval)}`),
+
+  /* --- indicators (new) --- */
+  indicators: (symbol, interval = "15m") => request(`/indicators/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(interval)}`),
+
+  /* --- watchlist (new) --- */
+  watchlist: () => request("/watchlist/"),
+  watchlistAdd: (symbol, notes = null) => request("/watchlist/", { method: "POST", body: { symbol, notes } }),
+  watchlistRemove: (symbol) => request(`/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
+  watchlistReorder: (ordered) => request("/watchlist/reorder", { method: "POST", body: { ordered_symbols: ordered } }),
+  watchlistSearch: (symbol) => request(`/watchlist/search?symbol=${encodeURIComponent(symbol)}`),
+  watchlistQuotes: () => request("/watchlist/quotes"),
+
+  /* --- strategies (new) --- */
+  strategies: () => request("/strategies/"),
+  strategy: (id) => request(`/strategies/${encodeURIComponent(id)}`),
+
+  /* --- alerts (new) --- */
+  alerts: () => request("/alerts/"),
+  alertCreate: (payload) => request("/alerts/", { method: "POST", body: payload }),
+  alertUpdate: (id, payload) => request(`/alerts/${id}`, { method: "PATCH", body: payload }),
+  alertDelete: (id) => request(`/alerts/${id}`, { method: "DELETE" }),
+  alertToggle: (id) => request(`/alerts/${id}/toggle`, { method: "POST" }),
 };
 
 /* Documented-but-missing endpoints, surfaced in the UI instead of faked. */
@@ -85,9 +112,5 @@ export const UNAVAILABLE_ENDPOINTS = [
   { path: "GET /api/auth/me", why: "No session-identity endpoint; dashboard confirms the session by calling a protected endpoint." },
   { path: "POST /api/auth/register", why: "Single-password auth only — no user table, no per-user portfolio." },
   { path: "POST /api/auth/forgot-password", why: "No email delivery, token store or reset flow exists." },
-  { path: "GET /api/market/candles/{symbol}", why: "Candles exist only inside the price cache/backtest engine, not as a chart API." },
-  { path: "GET /api/indicators/{symbol}", why: "Indicators are computed inside the scan, not exposed per symbol." },
-  { path: "GET /api/watchlist", why: "The watchlist is static server config, not a user-owned list." },
-  { path: "GET /api/strategies", why: "Strategies are code (six rules), not a database-backed catalogue." },
-  { path: "GET /api/notifications", why: "Notification module not implemented yet." },
+  { path: "GET /api/notifications", why: "Notification delivery (email/push) not implemented; in-app alerts available via /api/alerts." },
 ];

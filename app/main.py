@@ -30,6 +30,7 @@ from app.services.data_fetcher import fetch_all
 # import time (Alembic's env.py imports them separately for its own use).
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401
 from app.models import scan_snapshot, scan_attempt_status, scan_coordinator  # noqa: F401
+from app.models import watchlist, alert  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
