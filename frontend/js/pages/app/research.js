@@ -1,6 +1,6 @@
 import { el, icon } from "../../lib/dom.js";
 import { api } from "../../lib/api.js";
-import { load } from "../../lib/data.js";
+import { pageLoader } from "../../lib/data.js";
 import { demoDiagnostics, demoScan, demoCandles, demoBacktestRuns, demoPrices } from "../../lib/demo.js";
 import { inr, num, pct, signedInr, tone, dateTime, dateOnly, timeOnly, riskReward, prettyRuleId, relativeTime, EM_DASH } from "../../lib/format.js";
 import { card, stat, dataTag, badge, emptyState, authState, errorState, table, notice, kv, statusBadge, pnlCell, pageHead, segmented, ruleChips } from "../../ui.js";
@@ -170,13 +170,14 @@ export function IndicatorLibraryPage() {
 
 /* ==================== SCANNER ==================== */
 export function AppScannerPage() {
+  const loadPage = pageLoader();
   const body = el("div");
   const statsRow = el("div", { class: "stat-grid" });
 
   (async () => {
     const [diag, scan] = await Promise.all([
-      load(() => api.diagnostics(), () => demoDiagnostics),
-      load(() => api.signals(), () => demoScan),
+      loadPage(() => api.diagnostics(), () => demoDiagnostics),
+      loadPage(() => api.signals(), () => demoScan),
     ]);
     const d = diag.data;
     if (!d) { body.replaceChildren(diag.source === "auth" ? authState() : errorState(diag.error)); return; }
@@ -333,12 +334,13 @@ function exitRow(label, text) {
 
 /* ==================== BACKTESTING ==================== */
 export function BacktestingPage() {
+  const loadPage = pageLoader();
   const listSlot = el("div");
   const detailSlot = el("div", { class: "stack", style: { gap: "var(--sp-3)" } });
   const statsRow = el("div", { class: "stat-grid" });
 
   (async () => {
-    const runs = await load(() => api.backtestRuns(20), () => demoBacktestRuns);
+    const runs = await loadPage(() => api.backtestRuns(20), () => demoBacktestRuns);
     const rows = runs.data || [];
 
     if (!rows.length) {
@@ -376,7 +378,7 @@ export function BacktestingPage() {
 
     const openRun = async (id) => {
       detailSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
-      const detail = await load(() => api.backtestRun(id), () => demoBacktestRuns.find((r) => r.id === id) || demoBacktestRuns[0]);
+      const detail = await loadPage(() => api.backtestRun(id), () => demoBacktestRuns.find((r) => r.id === id) || demoBacktestRuns[0]);
       const run = detail.data;
       if (!run) { detailSlot.replaceChildren(errorState(detail.error)); return; }
       detailSlot.replaceChildren(
@@ -445,12 +447,13 @@ function humanKey(key) {
 
 /* ==================== DIAGNOSTICS ==================== */
 export function DiagnosticsPage() {
+  const loadPage = pageLoader();
   const statsRow = el("div", { class: "stat-grid" });
   const body = el("div");
   let expanded = new Set();
 
   (async () => {
-    const diag = await load(() => api.diagnostics(), () => demoDiagnostics);
+    const diag = await loadPage(() => api.diagnostics(), () => demoDiagnostics);
     const d = diag.data;
     if (!d) { body.replaceChildren(diag.source === "auth" ? authState() : errorState(diag.error)); return; }
 

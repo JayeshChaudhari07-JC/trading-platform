@@ -1,6 +1,6 @@
 import { el, icon } from "../../lib/dom.js";
 import { api } from "../../lib/api.js";
-import { load } from "../../lib/data.js";
+import { pageLoader } from "../../lib/data.js";
 import { demoPortfolio, demoTradeHistory, demoPrices } from "../../lib/demo.js";
 import { inr, num, pct, signedInr, tone, dateOnly, dateTime, timeOnly, riskReward, EM_DASH } from "../../lib/format.js";
 import { card, stat, dataTag, badge, emptyState, authState, errorState, table, notice, kv, statusBadge, pnlCell, pctCell, pageHead, segmented } from "../../ui.js";
@@ -8,13 +8,14 @@ import { barChart, donut, lineChart } from "../../lib/charts.js";
 
 /* ==================== OPEN POSITIONS ==================== */
 export function PositionsPage() {
+  const loadPage = pageLoader();
   const statsRow = el("div", { class: "stat-grid" });
   const body = el("div");
 
   (async () => {
     const [portfolio, valuation] = await Promise.all([
-      load(() => api.portfolio(), () => demoPortfolio),
-      load(() => api.portfolioValuation(), () => null),
+      loadPage(() => api.portfolio(), () => demoPortfolio),
+      loadPage(() => api.portfolioValuation(), () => null),
     ]);
     const p = portfolio.data;
     if (!p) { body.replaceChildren(portfolio.source === "auth" ? authState() : errorState(portfolio.error)); return; }
@@ -94,12 +95,13 @@ export function PositionsPage() {
 
 /* ==================== TRADE HISTORY ==================== */
 export function HistoryPage() {
+  const loadPage = pageLoader();
   const statsRow = el("div", { class: "stat-grid" });
   const body = el("div");
   const tableSlot = el("div");
 
   (async () => {
-    const history = await load(() => api.tradeHistory(100), () => demoTradeHistory);
+    const history = await loadPage(() => api.tradeHistory(100), () => demoTradeHistory);
     const rows = history.data || [];
     if (history.source === "error") { body.replaceChildren(errorState(history.error)); return; }
 
@@ -169,14 +171,15 @@ export function HistoryPage() {
 
 /* ==================== PORTFOLIO ==================== */
 export function PortfolioPage() {
+  const loadPage = pageLoader();
   const body = el("div");
   const statsRow = el("div", { class: "stat-grid" });
 
   (async () => {
     const [portfolio, history, valuation] = await Promise.all([
-      load(() => api.portfolio(), () => demoPortfolio),
-      load(() => api.tradeHistory(100), () => demoTradeHistory),
-      load(() => api.portfolioValuation(), () => null),
+      loadPage(() => api.portfolio(), () => demoPortfolio),
+      loadPage(() => api.tradeHistory(100), () => demoTradeHistory),
+      loadPage(() => api.portfolioValuation(), () => null),
     ]);
     const p = portfolio.data;
     if (!p) { body.replaceChildren(portfolio.source === "auth" ? authState() : errorState(portfolio.error)); return; }
@@ -282,11 +285,12 @@ function capitalRow(color, label, value) {
 
 /* ==================== WATCHLIST ==================== */
 export function WatchlistPage() {
+  const loadPage = pageLoader();
   const body = el("div");
   const statsRow = el("div", { class: "stat-grid" });
 
   (async () => {
-    const prices = await load(() => api.prices(), () => ({ prices: demoPrices }));
+    const prices = await loadPage(() => api.prices(), () => ({ prices: demoPrices }));
     const rows = (prices.data?.prices || []).slice();
     if (!rows.length) { body.replaceChildren(prices.source === "auth" ? authState() : errorState(prices.error)); return; }
 
@@ -358,13 +362,14 @@ export function WatchlistPage() {
 
 /* ==================== ANALYTICS ==================== */
 export function AnalyticsPage() {
+  const loadPage = pageLoader();
   const statsRow = el("div", { class: "stat-grid" });
   const body = el("div");
 
   (async () => {
     const [history, analytics] = await Promise.all([
-      load(() => api.tradeHistory(200), () => demoTradeHistory),
-      load(() => api.analyticsPerformance(), () => null),
+      loadPage(() => api.tradeHistory(200), () => demoTradeHistory),
+      loadPage(() => api.analyticsPerformance(), () => null),
     ]);
     const rows = (history.data || []).filter((r) => r.realized_pnl != null);
     if (!rows.length) { body.replaceChildren(history.source === "error" ? errorState(history.error) : emptyState({ title: "Not enough closed trades", text: "Analytics need at least one closed position with a realised P&L.", iconName: "chart" })); return; }

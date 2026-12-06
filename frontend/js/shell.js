@@ -308,6 +308,10 @@ export function setConnection(state) {
   const map = {
     live: ["Live backend", "pulse"],
     demo: ["Demo preview", "pulse pulse--off"],
+    mixed: ["Mixed data", "pulse pulse--off"],
+    auth: ["Not signed in", "pulse pulse--off"],
+    error: ["Connection error", "pulse pulse--off"],
+    idle: ["No live data loaded", "pulse pulse--off"],
     checking: ["Checking…", "pulse pulse--off"],
   };
   const [label, cls] = map[state] || map.demo;

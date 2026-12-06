@@ -1,24 +1,26 @@
 import { el, icon } from "../../lib/dom.js";
 import { api } from "../../lib/api.js";
-import { load } from "../../lib/data.js";
+import { pageLoader } from "../../lib/data.js";
 import { demoScan, demoPortfolio, demoDiagnostics, demoPrices } from "../../lib/demo.js";
 import { inr, num, signedInr, pct, tone, dateTime, timeOnly, relativeTime, riskReward, prettyRuleId, EM_DASH } from "../../lib/format.js";
-import { card, stat, dataTag, badge, signalCard, emptyState, errorState, authState, table, notice, kv, statusBadge, pnlCell, pageHead } from "../../ui.js";
+import { card, stat, dataTag, badge, signalCard, emptyState, errorState, authState, table, notice, kv, statusBadge, pnlCell, pageHead, skeletonList } from "../../ui.js";
 import { lineChart, donut } from "../../lib/charts.js";
 import { navigate } from "../../lib/router.js";
 
 export function OverviewPage() {
-  const statsRow = el("div", { class: "stat-grid" });
-  const signalsSlot = el("div", { class: "signal-grid" });
-  const activitySlot = el("div");
-  const marketSlot = el("div");
-  const riskSlot = el("div");
-  const universeSlot = el("div");
-  const tierSlot = el("div");
+  const loadPage = pageLoader();
+  const statsRow = el("div", { class: "stat-grid" }, skeletonList(6));
+  const signalsSlot = el("div", { class: "signal-grid" }, skeletonList(3));
+  const activitySlot = el("div", {}, skeletonList(3));
+  const marketSlot = el("div", {}, skeletonList(3));
+  const riskSlot = el("div", {}, skeletonList(3));
+  const universeSlot = el("div", {}, skeletonList(3));
+  const tierSlot = el("div", {}, skeletonList(2));
+  const scanNote = el("div", { class: "row", style: { gap: "8px" } }, skeletonList(1));
   const signalsCard = card({
     title: "Latest qualified signals",
     subtitle: "Institutional setups from the most recent completed scan",
-    source: "demo",
+    source: undefined,
     actions: [el("a", { class: "btn btn--sm btn--ghost", href: "/app/signals" }, "All signals", icon("chevronRight"))],
     body: signalsSlot,
     flush: true,
@@ -26,30 +28,35 @@ export function OverviewPage() {
 
   (async () => {
     const [portfolio, scan, market, prices] = await Promise.all([
-      load(() => api.portfolio(), () => demoPortfolio),
-      load(() => api.signals(), () => demoScan),
-      load(() => api.marketStatus(), () => ({
+      loadPage(() => api.portfolio(), () => demoPortfolio),
+      loadPage(() => api.signals(), () => demoScan),
+      loadPage(() => api.marketStatus(), () => ({
         is_market_open: true, is_signal_window: true, market_regime: "BULLISH",
         server_time_ist: new Date().toISOString(),
       })),
-      load(() => api.prices(), () => ({ prices: demoPrices })),
+      loadPage(() => api.prices(), () => ({ prices: demoPrices })),
     ]);
 
     const p = portfolio.data;
     const s = scan.data;
     const m = market.data;
-    const pSource = portfolio.source === "live" && scan.source === "live" ? "live" : "demo";
+    const pSource = portfolio.source;
 
     const closedToday = p?.closed_positions_today || [];
     const dayPnl = closedToday.reduce((sum, t) => sum + (t.realized_pnl || 0), 0);
     const openCount = (p?.open_positions || []).length;
 
     renderStats(statsRow, { p, s, m, dayPnl, openCount, pSource, mSource: market.source });
+    renderScanNote(scanNote, s, scan.source);
     renderSignals(signalsSlot, s, scan.source);
     const scanTag = signalsCard.querySelector(".card__head .ds");
     if (scanTag) scanTag.replaceWith(dataTag(scan.source));
+    else {
+      const headRow = signalsCard.querySelector(".card__head .row");
+      if (headRow) headRow.append(dataTag(scan.source));
+    }
     renderActivity(activitySlot, closedToday, p, portfolio.source);
-    renderMarket(marketSlot, m, market.source, s);
+    renderMarket(marketSlot, m, market.source, s, scan.source);
     renderRisk(riskSlot, p, portfolio.source);
     renderUniverse(universeSlot, prices.data?.prices || [], prices.source);
     renderTiers(tierSlot, s, scan.source);
@@ -57,12 +64,32 @@ export function OverviewPage() {
     const banner = document.getElementById("overviewBanner");
     if (banner) {
       banner.replaceChildren();
-      if (portfolio.source !== "live") {
-        banner.append(notice(el("span", {},
-          el("b", {}, portfolio.source === "demo" ? "Preview mode. " : "Not connected. "),
-          portfolio.source === "demo"
-            ? "These figures are illustrative fixtures because the live API is not reachable or the session is not signed in. Sign in to see real paper-trading state."
-            : "The trading backend could not be reached. No figures are being estimated."), "warn"));
+      // Every displayed section counts: live data must never hide a demo,
+      // sign-in or failed signals, market or prices section.
+      const all = [
+        ["Portfolio", portfolio],
+        ["Signals", scan],
+        ["Market", market],
+        ["Prices", prices],
+      ];
+      const sections = all.filter(([, result]) => result.source !== "live");
+      if (sections.length) {
+        const namesOf = (state) => sections.filter(([, result]) => result.source === state).map(([name]) => name);
+        const demo = namesOf("demo");
+        const auth = namesOf("auth");
+        const failed = namesOf("error");
+        const hasLive = all.some(([, result]) => result.source === "live");
+        const reasons = new Set(sections.map(([, result]) => result.reason));
+        let title = hasLive ? "Mixed sources. " : "Preview mode. ";
+        if (reasons.has("error")) title = "Some sections could not reach the backend. ";
+        else if (reasons.has("auth")) title = "Some sections need sign-in. ";
+        // Each state gets its own honest sentence — a sign-in prompt or an
+        // error is never described as a demo fixture.
+        const parts = [];
+        if (demo.length) parts.push(`${nameList(demo)} ${demo.length === 1 ? "is showing" : "are showing"} labelled demo fixtures, not live data.`);
+        if (auth.length) parts.push(`${nameList(auth)} ${auth.length === 1 ? "needs" : "need"} sign-in; the sign-in prompt is shown instead of data.`);
+        if (failed.length) parts.push(`${nameList(failed)} could not reach the backend; an error state is shown instead of data.`);
+        banner.append(notice(el("span", {}, el("b", {}, title), parts.join(" ")), "warn"));
       }
     }
   })();
@@ -78,6 +105,7 @@ export function OverviewPage() {
     }),
     el("div", { id: "overviewBanner" }),
     statsRow,
+    scanNote,
     el("div", { class: "dash-grid" },
       el("div", { class: "dash-col" },
         signalsCard,
@@ -91,6 +119,11 @@ export function OverviewPage() {
       ),
     ),
   );
+}
+
+function nameList(names) {
+  if (names.length <= 1) return names[0] || "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 function renderStats(root, { p, s, m, dayPnl, openCount, pSource, mSource = "demo" }) {
@@ -126,7 +159,7 @@ function renderStats(root, { p, s, m, dayPnl, openCount, pSource, mSource = "dem
     stat({
       label: "Active positions",
       value: p ? String(openCount) : EM_DASH,
-      meta: s ? `${s.signals.length} qualified this scan` : "—",
+      meta: p ? "Open paper positions" : "Awaiting portfolio API",
       source: pSource,
     }),
     stat({
@@ -135,6 +168,16 @@ function renderStats(root, { p, s, m, dayPnl, openCount, pSource, mSource = "dem
       meta: m ? `${m.market_regime || "—"} regime · ${m.is_signal_window ? "signal window open" : "outside signal window"}` : "—",
       source: mSource,
     }),
+  );
+}
+
+function renderScanNote(root, s, source) {
+  const institutional = (s?.signals || []).length;
+  const developing = (s?.developing_signals || []).length;
+  root.replaceChildren(
+    el("span", { class: "small muted" },
+      s ? `${institutional} qualified · ${developing} developing in the latest scan` : "Latest scan results unavailable"),
+    dataTag(source),
   );
 }
 
@@ -153,12 +196,14 @@ function renderSignals(root, s, source) {
 }
 
 function renderActivity(root, closed, p, source) {
-  if (!p) { root.replaceChildren(authState()); return; }
+  const head = el("div", { class: "row-between", style: { marginBottom: "10px" } },
+    el("span", { class: "xs dim" }, "Closed today"), dataTag(source));
+  if (!p) { root.replaceChildren(head, authState()); return; }
   if (!closed.length) {
-    root.replaceChildren(emptyState({ title: "No closed positions today", text: "Trades closed by target, stop or end-of-day square-off will appear here.", iconName: "clock" }));
+    root.replaceChildren(head, emptyState({ title: "No closed positions today", text: "Trades closed by target, stop or end-of-day square-off will appear here.", iconName: "clock" }));
     return;
   }
-  root.replaceChildren(el("div", { class: "activity" },
+  root.replaceChildren(head, el("div", { class: "activity" },
     ...closed.slice(0, 6).map((t) => el("div", { class: "activity__item" },
       el("div", { class: "activity__dot" }, icon(t.status === "TARGET_HIT" ? "check" : t.status === "STOP_HIT" ? "close" : "minus")),
       el("div", { class: "activity__body" },
@@ -173,7 +218,7 @@ function renderActivity(root, closed, p, source) {
   ));
 }
 
-function renderMarket(root, m, source, s) {
+function renderMarket(root, m, source, s, scanSource) {
   if (!m) { root.replaceChildren(authState()); return; }
   root.replaceChildren(
     el("div", { class: "row-between", style: { marginBottom: "12px" } },
@@ -187,8 +232,14 @@ function renderMarket(root, m, source, s) {
       ["Regime", m.market_regime || EM_DASH],
       ["Signal window", m.is_signal_window ? "Open" : "Closed"],
       ["Server time (IST)", m.server_time_ist ? dateTime(m.server_time_ist) : EM_DASH],
+    ]),
+    el("div", { class: "row-between", style: { marginTop: "14px", marginBottom: "6px" } },
+      el("span", { class: "xs dim" }, "Scan results"),
+      dataTag(scanSource),
+    ),
+    kv([
       ["Symbols scanned", s ? String(s.total_scanned ?? EM_DASH) : EM_DASH],
-      ["Last scan", s?.scan_timestamp ? relativeTime(s.scan_timestamp) : EM_DASH],
+      ["Scan time", s?.scan_timestamp ? relativeTime(s.scan_timestamp) : EM_DASH],
     ]),
     el("div", { class: "small dim", style: { marginTop: "12px" } },
       "Regime is Nifty 50 versus its own 15-minute 20-EMA. The gatekeeper rule blocks all long setups when it is not bullish."),
@@ -267,12 +318,13 @@ function legendRow(color, label, value) {
 
 /* ==================== LIVE SIGNALS ==================== */
 export function SignalsPage() {
+  const loadPage = pageLoader();
   const body = el("div", { class: "stack", style: { gap: "var(--sp-4)" } });
   const summary = el("div", { class: "stat-grid" });
 
   (async () => {
-    const scan = await load(() => api.signals(), () => demoScan);
-    const diag = await load(() => api.diagnostics(), () => demoDiagnostics);
+    const scan = await loadPage(() => api.signals(), () => demoScan);
+    const diag = await loadPage(() => api.diagnostics(), () => demoDiagnostics);
     const s = scan.data;
 
     if (!s) { body.replaceChildren(scan.source === "auth" ? authState() : errorState(scan.error)); return; }
@@ -352,14 +404,15 @@ function nearMissTable(diag, source) {
 
 /* ==================== SIGNAL DETAIL ==================== */
 export function SignalDetailPage(params) {
+  const loadPage = pageLoader();
   const symbol = params.symbol || "";
   const body = el("div", { class: "stack", style: { gap: "var(--sp-4)" } });
 
   (async () => {
     const [scan, diag, history] = await Promise.all([
-      load(() => api.signals(), () => demoScan),
-      load(() => api.diagnostics(), () => demoDiagnostics),
-      load(() => api.signalHistory(100), () => []),
+      loadPage(() => api.signals(), () => demoScan),
+      loadPage(() => api.diagnostics(), () => demoDiagnostics),
+      loadPage(() => api.signalHistory(100), () => []),
     ]);
 
     const pool = [...(scan.data?.signals || []), ...(scan.data?.developing_signals || [])];
