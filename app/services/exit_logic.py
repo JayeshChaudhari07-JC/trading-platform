@@ -51,13 +51,20 @@ def is_eod_squareoff_window(now: datetime | None = None) -> bool:
     return EOD_SQUAREOFF_START <= now.time() <= EOD_SQUAREOFF_END
 
 
-def detect_exit(high: float, low: float, target: float, stop_loss: float) -> tuple[str, float] | None:
+def detect_exit(high: float, low: float, target: float, stop_loss: float, direction: str = "BUY") -> tuple[str, float] | None:
     """Returns (outcome, fill_price) if this candle closed the trade, else None.
 
     Stop-loss is checked FIRST: when both levels sit inside the same 15m bar
     the live path assumes the worse outcome (worst-case execution), which is
     the conservative reading of ambiguous OHLC data. The backtester
     (backtest_engine._simulate_exit) intentionally keeps target-first."""
+    direction = (direction or "BUY").upper()
+    if direction == "SELL":
+        if high >= stop_loss:
+            return "SL_HIT", stop_loss
+        if low <= target:
+            return "TARGET_HIT", target
+        return None
     if low <= stop_loss:
         return "SL_HIT", stop_loss
     if high >= target:
@@ -100,7 +107,7 @@ def build_price_map(batch_15m: dict | None) -> dict[str, list[Candle]]:
 
 
 def resolve_exit(candles: list[Candle], opened_at: datetime | None,
-                 target: float, stop_loss: float) -> tuple[str, float, datetime] | None:
+                 target: float, stop_loss: float, direction: str = "BUY") -> tuple[str, float, datetime] | None:
     """First intra-candle target/stop hit strictly AFTER the position opened.
 
     Candles at or before `opened_at` are skipped: the signal's entry price is
@@ -111,7 +118,7 @@ def resolve_exit(candles: list[Candle], opened_at: datetime | None,
     for ts, high, low, _close in candles:
         if opened_at is not None and ts <= opened_at:
             continue
-        hit = detect_exit(high, low, target, stop_loss)
+        hit = detect_exit(high, low, target, stop_loss, direction)
         if hit:
             return hit[0], hit[1], ts
     return None

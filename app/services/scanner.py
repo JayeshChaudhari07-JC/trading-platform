@@ -6,9 +6,11 @@ can show exactly why each symbol did or didn't produce a signal.
 """
 import asyncio
 import logging
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta, timezone
 import pytz
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -25,9 +27,44 @@ from app.services.shadow_ledger import log_shadow_signals, resolve_shadow_entrie
 from app.core.websocket_manager import manager as ws_manager
 from app.models.signal import SignalHistory
 from app.db.session import AsyncSessionLocal
+from app.models.scan_snapshot import ScanSnapshot
+from app.models.scan_attempt_status import ScanAttemptStatus
+from app.models.scan_coordinator import ScanCoordinator
 
 IST = pytz.timezone("Asia/Kolkata")
 logger = logging.getLogger("nse_platform.scanner")
+
+_scan_lock = asyncio.Lock()
+SCAN_LOCK_TTL_SECONDS = 300
+
+# A scan older than this (while the market is open) is reported as stale data.
+STALE_SCAN_THRESHOLD_SECONDS = 15 * 60
+
+
+def market_session_status(now: datetime | None = None) -> str:
+    """Human-readable market session label: OPEN or CLOSED."""
+    now = now or datetime.now(IST)
+    return "OPEN" if is_market_open(now) else "CLOSED"
+
+
+def scan_is_stale(scan_timestamp, now: datetime | None = None, market_open: bool | None = None) -> bool:
+    """Whether the last scan is too old to be considered fresh.
+
+    While the market is closed a stale-by-age scan is expected (no new scans
+    run), so it is not flagged stale in that case.
+    """
+    if scan_timestamp is None:
+        return True
+    now = now or datetime.now(IST)
+    if market_open is None:
+        market_open = is_market_open(now)
+    if not market_open:
+        return False
+    try:
+        age = (now - scan_timestamp).total_seconds()
+    except (TypeError, ValueError):
+        return True
+    return age > STALE_SCAN_THRESHOLD_SECONDS
 
 _latest_scan_cache: dict = {
     "scan_timestamp": None,
@@ -35,12 +72,16 @@ _latest_scan_cache: dict = {
     "total_scanned": 0,
     "signals": [],
     "developing_signals": [],
+    "scan_status": "never_scanned",
+    "market_closed": False,
 }
 
 _latest_diagnostics_cache: dict = {
     "scan_timestamp": None,
     "market_regime": "UNKNOWN",
     "diagnostics": [],  # list of SymbolDiagnostics.to_dict()
+    "scan_status": "never_scanned",
+    "market_closed": False,
 }
 
 
@@ -54,15 +95,189 @@ def get_cached_diagnostics() -> dict:
 
 def get_market_status() -> dict:
     now = datetime.now(IST)
+    market_open = is_market_open(now)
+    cache = _latest_scan_cache
+    ts = cache.get("scan_timestamp")
+    scan_status = cache.get("scan_status")
+    if scan_status is None:
+        if cache.get("market_closed"):
+            scan_status = "market_closed"
+        elif ts is None:
+            scan_status = "never_scanned"
+        else:
+            scan_status = "ok"
     return {
-        "is_market_open": is_market_open(now),
+        "is_market_open": market_open,
         "is_signal_window": check_time_window(now),
-        "market_regime": _latest_scan_cache["market_regime"],
+        "market_regime": cache.get("market_regime", "UNKNOWN"),
         "server_time_ist": now,
+        # Unified scan-status contract (Stage A)
+        "scan_status": scan_status,
+        "scan_state": scan_status,
+        "market_session": "OPEN" if market_open else "CLOSED",
+        "market_session_status": "OPEN" if market_open else "CLOSED",
+        "data_stale": scan_is_stale(ts, now, market_open),
+        "is_stale": scan_is_stale(ts, now, market_open),
+        "last_scan_timestamp": ts,
+        "last_scan_at": ts,
+        "stale_after_seconds": STALE_SCAN_THRESHOLD_SECONDS,
     }
 
 
+def _to_utc_naive(dt):
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = IST.localize(dt)
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _from_utc_naive(dt):
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).astimezone(IST)
+
+
+async def _acquire_scan_lock() -> str | None:
+    token = uuid.uuid4().hex
+    now = datetime.utcnow()
+    expires = now + timedelta(seconds=SCAN_LOCK_TTL_SECONDS)
+    async with AsyncSessionLocal() as session:
+        async with session.begin():
+            result = await session.execute(
+                update(ScanCoordinator)
+                .where(
+                    ScanCoordinator.id == 1,
+                    (ScanCoordinator.lock_token.is_(None)) | (ScanCoordinator.expires_at < now),
+                )
+                .values(lock_token=token, locked_at=now, expires_at=expires)
+            )
+    return token if result.rowcount == 1 else None
+
+
+async def _release_scan_lock(token: str) -> None:
+    async with AsyncSessionLocal() as session:
+        async with session.begin():
+            await session.execute(
+                update(ScanCoordinator)
+                .where(ScanCoordinator.id == 1, ScanCoordinator.lock_token == token)
+                .values(lock_token=None, locked_at=None, expires_at=None)
+            )
+
+
+async def _persist_scan_attempt(status, market_closed, error_detail=None, is_market_open_value=False, data_stale=False):
+    now = datetime.utcnow()
+    try:
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                existing = await session.get(ScanAttemptStatus, 1)
+                values = {
+                    "attempted_at": now,
+                    "status": status,
+                    "market_closed": bool(market_closed),
+                    "error_detail": (error_detail or None),
+                    "is_market_open": bool(is_market_open_value),
+                    "data_stale": bool(data_stale),
+                }
+                if existing is None:
+                    session.add(ScanAttemptStatus(id=1, **values))
+                else:
+                    for key, value in values.items():
+                        setattr(existing, key, value)
+    except Exception:
+        logger.exception("Failed to persist scan attempt status")
+
+
+async def _persist_scan_snapshot(scan_result, diagnostics_cache):
+    if scan_result.get("scan_status") not in ("ok", "market_closed"):
+        return
+    try:
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                existing = await session.get(ScanSnapshot, 1)
+                values = {
+                    "scan_timestamp": _to_utc_naive(scan_result.get("scan_timestamp")),
+                    "market_regime": scan_result.get("market_regime", "UNKNOWN"),
+                    "market_regime_detail": scan_result.get("market_regime_detail"),
+                    "total_scanned": scan_result.get("total_scanned", 0),
+                    "payload": scan_result,
+                    "diagnostics_payload": diagnostics_cache,
+                }
+                if existing is None:
+                    session.add(ScanSnapshot(id=1, **values))
+                else:
+                    for key, value in values.items():
+                        setattr(existing, key, value)
+    except Exception:
+        logger.exception("Failed to persist scan snapshot")
+
+
+async def hydrate_scan_caches():
+    global _latest_scan_cache, _latest_diagnostics_cache
+    try:
+        async with AsyncSessionLocal() as session:
+            snapshot = await session.get(ScanSnapshot, 1)
+            attempt = await session.get(ScanAttemptStatus, 1)
+    except Exception:
+        logger.exception("Failed to hydrate scan caches")
+        return
+    if snapshot is not None:
+        cached = dict(snapshot.payload or {})
+        cached["scan_timestamp"] = _from_utc_naive(snapshot.scan_timestamp)
+        cached["market_regime"] = snapshot.market_regime
+        cached["market_regime_detail"] = snapshot.market_regime_detail
+        cached["total_scanned"] = snapshot.total_scanned
+        _latest_scan_cache = cached
+        if snapshot.diagnostics_payload is not None:
+            diag = dict(snapshot.diagnostics_payload)
+            diag["scan_timestamp"] = _from_utc_naive(snapshot.scan_timestamp)
+            diag["market_regime"] = snapshot.market_regime
+            diag["market_regime_detail"] = snapshot.market_regime_detail
+            _latest_diagnostics_cache = diag
+        else:
+            _latest_diagnostics_cache = {
+                "scan_timestamp": _from_utc_naive(snapshot.scan_timestamp),
+                "market_regime": snapshot.market_regime,
+                "market_regime_detail": snapshot.market_regime_detail,
+                "diagnostics": [],
+                "scan_status": "ok",
+                "market_closed": False,
+            }
+    if attempt is not None:
+        _latest_scan_cache["scan_status"] = attempt.status
+        _latest_scan_cache["market_closed"] = attempt.market_closed
+        _latest_diagnostics_cache["scan_status"] = attempt.status
+        _latest_diagnostics_cache["market_closed"] = attempt.market_closed
+
+
 async def run_full_scan() -> dict:
+    async with _scan_lock:
+        lock_token = await _acquire_scan_lock()
+        if lock_token is None:
+            await _persist_scan_attempt(
+                "scan_in_progress", False, "scan already in progress",
+                is_market_open(datetime.now(IST)), scan_is_stale(get_cached_scan().get("scan_timestamp"), datetime.now(IST), is_market_open(datetime.now(IST))),
+            )
+            return {
+                **get_cached_scan(),
+                "scan_status": "scan_in_progress",
+                "market_closed": get_cached_scan().get("market_closed", False),
+            }
+        try:
+            return await _run_full_scan_impl()
+        except Exception as exc:
+            now = datetime.now(IST)
+            await _persist_scan_attempt(
+                "failed", False, str(exc)[:1000],
+                is_market_open(now), scan_is_stale(get_cached_scan().get("scan_timestamp"), now, is_market_open(now)),
+            )
+            raise
+        finally:
+            await _release_scan_lock(lock_token)
+
+
+async def _run_full_scan_impl() -> dict:
+    global _latest_scan_cache, _latest_diagnostics_cache
     scan_now = datetime.now(IST)
 
     # Market-hours guard: an external cron drives this deployment, so triggers
@@ -71,7 +286,11 @@ async def run_full_scan() -> dict:
     # risked closing positions on stale prices. Bail out before any HTTP call
     # and serve the last real scan instead.
     if not is_market_open(scan_now):
-        return _market_closed_scan_result(scan_now)
+        result = _market_closed_scan_result(scan_now)
+        result["scan_status"] = "market_closed"
+        _latest_scan_cache.update(result)
+        await _persist_scan_attempt("market_closed", True, None, False, False)
+        return result
 
     stocks = settings.STOCK_WATCHLIST
     etfs = settings.ETF_WATCHLIST
@@ -79,6 +298,13 @@ async def run_full_scan() -> dict:
 
     batch = await fetch_full_scan_data(all_symbols, settings.NIFTY_INDEX_SYMBOL)
     market_regime = get_market_regime(batch["nifty"])
+
+    # Stage A: track whether the upstream market-data fetch actually produced
+    # usable index data, so a scan that could not evaluate anything is not
+    # reported as a successful "ok" scan.
+    _nifty_raw = batch.get("nifty") or {}
+    _nifty_df = chart_result_to_df(_nifty_raw.get("raw"))
+    _upstream_failed = bool(_nifty_raw.get("error")) or _nifty_df is None
 
     # Auto-exit pass: this cycle's candles resolve any OPEN paper position and
     # any OPEN shadow-ledger entry that hit its target or stop-loss, plus the
@@ -154,6 +380,8 @@ async def run_full_scan() -> dict:
         "total_scanned": len(all_symbols),
         "signals": qualifying_signals,
         "developing_signals": developing_signals,  # NOT persisted — display-only until acted on
+        "scan_status": "upstream_failed" if _upstream_failed else "ok",
+        "market_closed": False,
     }
 
     if qualifying_signals:
@@ -167,14 +395,20 @@ async def run_full_scan() -> dict:
     # services/shadow_ledger.py. Uses the persisted signal id when there is one.
     await _log_shadow_scan(qualifying_signals + developing_signals)
 
-    global _latest_scan_cache, _latest_diagnostics_cache
     _latest_scan_cache = scan_result
     _latest_diagnostics_cache = {
         "scan_timestamp": scan_result["scan_timestamp"],
         "market_regime": market_regime,
         "market_regime_detail": market_regime_detail,
         "diagnostics": [d.to_dict() for d in diagnostics],
+        "scan_status": scan_result["scan_status"],
+        "market_closed": False,
     }
+    await _persist_scan_attempt(
+        scan_result["scan_status"], False, None,
+        is_market_open(scan_now), scan_is_stale(scan_result["scan_timestamp"], scan_now, is_market_open(scan_now)),
+    )
+    await _persist_scan_snapshot(scan_result, _latest_diagnostics_cache)
     return scan_result
 
 
@@ -184,17 +418,43 @@ def _market_closed_scan_result(now: datetime) -> dict:
     Reuses the last real scan if there is one, so /api/signals/scan-now and the
     dashboard keep showing the most recent session instead of blanking out.
     """
+    global _latest_scan_cache, _latest_diagnostics_cache
     cached = _latest_scan_cache
     if cached.get("scan_timestamp"):
-        return {**cached, "market_closed": True}
-    return {
-        "scan_timestamp": now,
-        "market_regime": "UNKNOWN",
-        "total_scanned": 0,
-        "signals": [],
-        "developing_signals": [],
-        "market_closed": True,
-    }
+        result = {**cached, "market_closed": True, "scan_status": "market_closed"}
+    else:
+        result = {
+            "scan_timestamp": now,
+            "market_regime": "UNKNOWN",
+            "total_scanned": 0,
+            "signals": [],
+            "developing_signals": [],
+            "market_closed": True,
+            "scan_status": "market_closed",
+        }
+
+    # Keep the diagnostics cache in sync so /api/signals/diagnostics does not
+    # keep reporting the last in-hours regime without explaining that the
+    # market is currently closed.
+    diag_cached = _latest_diagnostics_cache
+    if diag_cached.get("scan_timestamp"):
+        _latest_diagnostics_cache = {
+            **diag_cached,
+            "market_closed": True,
+            "scan_status": "market_closed",
+        }
+    else:
+        _latest_diagnostics_cache = {
+            "scan_timestamp": now,
+            "market_regime": "UNKNOWN",
+            "market_regime_detail": None,
+            "diagnostics": [],
+            "market_closed": True,
+            "scan_status": "market_closed",
+        }
+
+    _latest_scan_cache = result
+    return result
 
 
 async def _resolve_intraday_exits(batch_15m: dict, now: datetime) -> None:

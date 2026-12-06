@@ -174,9 +174,12 @@ export function statusBadge(status) {
   const map = {
     OPEN: ["Open", "info"],
     TARGET_HIT: ["Target hit", "success"],
+    SL_HIT: ["Stop hit", "danger"],
     STOP_HIT: ["Stop hit", "danger"],
+    EOD_EXIT: ["EOD square-off", "warn"],
     EOD_SQUARE_OFF: ["EOD square-off", "warn"],
     MANUALLY_CLOSED: ["Manual close", ""],
+    COMPLETE: ["Completed", "success"],
     COMPLETED: ["Completed", "success"],
     RUNNING: ["Running", "info"],
     FAILED: ["Failed", "danger"],

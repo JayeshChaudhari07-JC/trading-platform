@@ -7,7 +7,15 @@ from app.db.session import get_db
 from app.models.signal import SignalHistory
 from app.schemas.signal import SignalListResponse, SignalResponse, MarketStatusResponse
 from app.schemas.diagnostics import DiagnosticsResponse
-from app.services.scanner import get_cached_scan, run_full_scan, get_market_status, get_cached_diagnostics
+from app.services.scanner import (
+    get_cached_scan,
+    run_full_scan,
+    get_market_status,
+    get_cached_diagnostics,
+    market_session_status,
+    scan_is_stale,
+    STALE_SCAN_THRESHOLD_SECONDS,
+)
 from app.core.websocket_manager import manager as ws_manager
 from app.config import settings
 from app.core.auth import (
@@ -19,6 +27,41 @@ from app.core.auth import (
 )
 
 router = APIRouter(prefix="/api/signals", tags=["signals"])
+
+
+def _scan_status_fields(cache: dict) -> dict:
+    """Extract the unified scan-status contract fields from a cache/result dict."""
+    import pytz
+    from datetime import datetime as _dt
+
+    IST = pytz.timezone("Asia/Kolkata")
+    now = _dt.now(IST)
+    ts = cache.get("scan_timestamp")
+    from app.services.signal_engine import is_market_open as _imo
+    market_open = _imo(now)
+
+    scan_status = cache.get("scan_status")
+    if scan_status is None:
+        if cache.get("market_closed"):
+            scan_status = "market_closed"
+        elif ts is None:
+            scan_status = "never_scanned"
+        else:
+            scan_status = "ok"
+
+    stale = scan_is_stale(ts, now, market_open)
+    return {
+        "scan_status": scan_status,
+        "scan_state": scan_status,
+        "market_session": "OPEN" if market_open else "CLOSED",
+        "market_session_status": "OPEN" if market_open else "CLOSED",
+        "data_stale": stale,
+        "is_stale": stale,
+        "last_scan_timestamp": ts,
+        "last_scan_at": ts,
+        "stale_after_seconds": STALE_SCAN_THRESHOLD_SECONDS,
+        "market_closed": bool(cache.get("market_closed", False)),
+    }
 
 
 def _to_signal_response(sig: dict, default_outcome: str = "OPEN") -> SignalResponse:
@@ -34,24 +77,28 @@ def _to_signal_response(sig: dict, default_outcome: str = "OPEN") -> SignalRespo
 @router.get("/", response_model=SignalListResponse)
 async def get_latest_signals():
     cache = get_cached_scan()
+    fields = _scan_status_fields(cache)
     return SignalListResponse(
-        scan_timestamp=cache["scan_timestamp"],
-        market_regime=cache["market_regime"],
-        total_scanned=cache["total_scanned"],
-        signals=[_to_signal_response(s) for s in cache["signals"]],
+        scan_timestamp=cache.get("scan_timestamp"),
+        market_regime=cache.get("market_regime", "UNKNOWN"),
+        total_scanned=cache.get("total_scanned", 0),
+        signals=[_to_signal_response(s) for s in cache.get("signals", [])],
         developing_signals=[_to_signal_response(s, default_outcome="CANDIDATE") for s in cache.get("developing_signals", [])],
+        **fields,
     )
 
 
 @router.post("/scan-now", response_model=SignalListResponse)
 async def trigger_manual_scan():
     result = await run_full_scan()
+    fields = _scan_status_fields(result)
     return SignalListResponse(
-        scan_timestamp=result["scan_timestamp"],
-        market_regime=result["market_regime"],
-        total_scanned=result["total_scanned"],
-        signals=[_to_signal_response(s) for s in result["signals"]],
+        scan_timestamp=result.get("scan_timestamp"),
+        market_regime=result.get("market_regime", "UNKNOWN"),
+        total_scanned=result.get("total_scanned", 0),
+        signals=[_to_signal_response(s) for s in result.get("signals", [])],
         developing_signals=[_to_signal_response(s, default_outcome="CANDIDATE") for s in result.get("developing_signals", [])],
+        **fields,
     )
 
 
@@ -77,7 +124,15 @@ async def get_diagnostics():
     fire today": every rule's pass/fail plus the exact numbers involved.
     """
     cache = get_cached_diagnostics()
-    return DiagnosticsResponse(**cache)
+    fields = _scan_status_fields(cache)
+    payload = {
+        "scan_timestamp": cache.get("scan_timestamp"),
+        "market_regime": cache.get("market_regime", "UNKNOWN"),
+        "market_regime_detail": cache.get("market_regime_detail"),
+        "diagnostics": cache.get("diagnostics", []),
+    }
+    payload.update(fields)
+    return DiagnosticsResponse(**payload)
 
 
 @router.websocket("/ws")

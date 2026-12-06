@@ -90,18 +90,18 @@ export const demoPortfolio = {
   ],
   closed_positions_today: [
     { id: 3307, symbol: "INFY.NS", entry_price: 1806.2, quantity: 55, stop_loss: 1794.0, target: 1830.6, status: "TARGET_HIT", exit_price: 1830.0, realized_pnl: 1309.0, opened_at: iso(210), closed_at: iso(64) },
-    { id: 3305, symbol: "SBIN.NS", entry_price: 809.4, quantity: 123, stop_loss: 802.6, target: 823.0, status: "STOP_HIT", exit_price: 802.6, realized_pnl: -836.4, opened_at: iso(268), closed_at: iso(142) },
-    { id: 3302, symbol: "BHARTIARTL.NS", entry_price: 1584.1, quantity: 63, stop_loss: 1570.2, target: 1611.9, status: "EOD_SQUARE_OFF", exit_price: 1596.4, realized_pnl: 774.9, opened_at: iso(330), closed_at: iso(186) },
+    { id: 3305, symbol: "SBIN.NS", entry_price: 809.4, quantity: 123, stop_loss: 802.6, target: 823.0, status: "SL_HIT", exit_price: 802.6, realized_pnl: -836.4, opened_at: iso(268), closed_at: iso(142) },
+    { id: 3302, symbol: "BHARTIARTL.NS", entry_price: 1584.1, quantity: 63, stop_loss: 1570.2, target: 1611.9, status: "EOD_EXIT", exit_price: 1596.4, realized_pnl: 774.9, opened_at: iso(330), closed_at: iso(186) },
   ],
 };
 
 export const demoTradeHistory = [
   { id: 3307, symbol: "INFY.NS", entry_price: 1806.2, quantity: 55, stop_loss: 1794.0, target: 1830.6, status: "TARGET_HIT", exit_price: 1830.0, realized_pnl: 1309.0, opened_at: iso(210), closed_at: iso(64) },
   { id: 3306, symbol: "HDFCBANK.NS", entry_price: 1724.8, quantity: 57, stop_loss: 1712.4, target: 1749.6, exit_price: 1741.2, status: "MANUALLY_CLOSED", realized_pnl: 934.8, opened_at: iso(240), closed_at: iso(101) },
-  { id: 3305, symbol: "SBIN.NS", entry_price: 809.4, quantity: 123, stop_loss: 802.6, target: 823.0, exit_price: 802.6, status: "STOP_HIT", realized_pnl: -836.4, opened_at: iso(268), closed_at: iso(142) },
+  { id: 3305, symbol: "SBIN.NS", entry_price: 809.4, quantity: 123, stop_loss: 802.6, target: 823.0, exit_price: 802.6, status: "SL_HIT", realized_pnl: -836.4, opened_at: iso(268), closed_at: iso(142) },
   { id: 3304, symbol: "LT.NS", entry_price: 3684.0, quantity: 27, stop_loss: 3661.2, target: 3729.6, exit_price: 3728.0, status: "TARGET_HIT", realized_pnl: 1188.0, opened_at: iso(300), closed_at: iso(158) },
-  { id: 3303, symbol: "AXISBANK.NS", entry_price: 1188.6, quantity: 84, stop_loss: 1180.2, target: 1205.4, exit_price: 1180.2, status: "STOP_HIT", realized_pnl: -705.6, opened_at: iso(310), closed_at: iso(172) },
-  { id: 3302, symbol: "BHARTIARTL.NS", entry_price: 1584.1, quantity: 63, stop_loss: 1570.2, target: 1611.9, exit_price: 1596.4, status: "EOD_SQUARE_OFF", realized_pnl: 774.9, opened_at: iso(330), closed_at: iso(186) },
+  { id: 3303, symbol: "AXISBANK.NS", entry_price: 1188.6, quantity: 84, stop_loss: 1180.2, target: 1205.4, exit_price: 1180.2, status: "SL_HIT", realized_pnl: -705.6, opened_at: iso(310), closed_at: iso(172) },
+  { id: 3302, symbol: "BHARTIARTL.NS", entry_price: 1584.1, quantity: 63, stop_loss: 1570.2, target: 1611.9, exit_price: 1596.4, status: "EOD_EXIT", realized_pnl: 774.9, opened_at: iso(330), closed_at: iso(186) },
   { id: 3301, symbol: "SUNPHARMA.NS", entry_price: 1726.4, quantity: 57, stop_loss: 1714.0, target: 1751.2, exit_price: 1750.2, status: "TARGET_HIT", realized_pnl: 1356.6, opened_at: iso(360), closed_at: iso(205) },
   { id: 3300, symbol: "NIFTYBEES.NS", entry_price: 268.4, quantity: 372, stop_loss: 266.8, target: 271.8, exit_price: 269.9, status: "MANUALLY_CLOSED", realized_pnl: 558.0, opened_at: iso(390), closed_at: iso(240) },
 ];
@@ -158,7 +158,7 @@ export const demoShadowLedger = {
     { id: 5011, signal_id: 9021, symbol: "RELIANCE.NS", asset_type: "STOCK", tier: "INSTITUTIONAL", confidence_score: 86, rules_passed: demoSignals[0].rules_passed, market_regime: "BULLISH", entry_time: iso(52), entry_price: 2894.5, stop_loss: 2878.2, target_1: 2927.1, exit_time: null, exit_price: null, exit_reason: null, pnl: null, pnl_pct: null, holding_time_minutes: null, status: "OPEN", created_at: iso(52) },
     { id: 5010, signal_id: 9020, symbol: "ICICIBANK.NS", asset_type: "STOCK", tier: "INSTITUTIONAL", confidence_score: 81, rules_passed: demoSignals[1].rules_passed, market_regime: "BULLISH", entry_time: iso(96), entry_price: 1284.9, stop_loss: 1276.4, target_1: 1301.8, exit_time: null, exit_price: null, exit_reason: null, pnl: null, pnl_pct: null, holding_time_minutes: null, status: "OPEN", created_at: iso(96) },
     { id: 5009, signal_id: 9018, symbol: "INFY.NS", asset_type: "STOCK", tier: "INSTITUTIONAL", confidence_score: 77, rules_passed: demoSignals[2].rules_passed, market_regime: "BULLISH", entry_time: iso(210), entry_price: 1806.2, stop_loss: 1794.0, target_1: 1830.6, exit_time: iso(64), exit_price: 1830.0, exit_reason: "TARGET_HIT", pnl: 1309.0, pnl_pct: 1.32, holding_time_minutes: 146, status: "CLOSED", created_at: iso(210) },
-    { id: 5008, signal_id: 9015, symbol: "TATAMOTORS.NS", asset_type: "STOCK", tier: "INSTITUTIONAL", confidence_score: 84, rules_passed: demoSignals[3].rules_passed, market_regime: "BULLISH", entry_time: iso(268), entry_price: 968.2, stop_loss: 959.4, target_1: 985.6, exit_time: iso(142), exit_price: 959.4, exit_reason: "STOP_HIT", pnl: -915.1, pnl_pct: -0.91, holding_time_minutes: 126, status: "CLOSED", created_at: iso(268) },
+    { id: 5008, signal_id: 9015, symbol: "TATAMOTORS.NS", asset_type: "STOCK", tier: "INSTITUTIONAL", confidence_score: 84, rules_passed: demoSignals[3].rules_passed, market_regime: "BULLISH", entry_time: iso(268), entry_price: 968.2, stop_loss: 959.4, target_1: 985.6, exit_time: iso(142), exit_price: 959.4, exit_reason: "SL_HIT", pnl: -915.1, pnl_pct: -0.91, holding_time_minutes: 126, status: "CLOSED", created_at: iso(268) },
   ],
 };
 
@@ -178,9 +178,9 @@ export const demoPrices = [
 ];
 
 export const demoBacktestRuns = [
-  { id: 41, label: "6-rule baseline · 30d", symbols: ["RELIANCE.NS", "ICICIBANK.NS", "INFY.NS"], interval: "15m", start_date: iso(60 * 24 * 30), end_date: iso(0), total_trades: 118, institutional_trades: 74, developing_trades: 44, winning_trades: 71, win_rate_pct: 60.2, profit_factor: 1.64, max_drawdown_pct: 4.8, total_pnl: 21870.4, status: "COMPLETED", error_detail: null, created_at: iso(60 * 24 * 2), completed_at: iso(60 * 24 * 2 - 6) },
-  { id: 40, label: "Banking cluster", symbols: ["ICICIBANK.NS", "SBIN.NS", "AXISBANK.NS", "HDFCBANK.NS"], interval: "15m", start_date: iso(60 * 24 * 20), end_date: iso(60 * 24 * 2), total_trades: 86, institutional_trades: 52, developing_trades: 34, winning_trades: 47, win_rate_pct: 54.7, profit_factor: 1.31, max_drawdown_pct: 6.2, total_pnl: 11240.8, status: "COMPLETED", error_detail: null, created_at: iso(60 * 24 * 3), completed_at: iso(60 * 24 * 3 - 4) },
-  { id: 39, label: "IT basket stress", symbols: ["INFY.NS", "TCS.NS", "WIPRO.NS"], interval: "15m", start_date: iso(60 * 24 * 14), end_date: iso(60 * 24 * 4), total_trades: 0, institutional_trades: 0, developing_trades: 0, winning_trades: 0, win_rate_pct: null, profit_factor: null, max_drawdown_pct: null, total_pnl: null, status: "COMPLETED", error_detail: "Price cache did not cover the requested range", created_at: iso(60 * 24 * 4), completed_at: iso(60 * 24 * 4 - 1) },
+  { id: 41, label: "6-rule baseline · 30d", symbols: ["RELIANCE.NS", "ICICIBANK.NS", "INFY.NS"], interval: "15m", start_date: iso(60 * 24 * 30), end_date: iso(0), total_trades: 118, institutional_trades: 74, developing_trades: 44, winning_trades: 71, win_rate_pct: 60.2, profit_factor: 1.64, max_drawdown_pct: 4.8, total_pnl: 21870.4, status: "COMPLETE", error_detail: null, created_at: iso(60 * 24 * 2), completed_at: iso(60 * 24 * 2 - 6) },
+  { id: 40, label: "Banking cluster", symbols: ["ICICIBANK.NS", "SBIN.NS", "AXISBANK.NS", "HDFCBANK.NS"], interval: "15m", start_date: iso(60 * 24 * 20), end_date: iso(60 * 24 * 2), total_trades: 86, institutional_trades: 52, developing_trades: 34, winning_trades: 47, win_rate_pct: 54.7, profit_factor: 1.31, max_drawdown_pct: 6.2, total_pnl: 11240.8, status: "COMPLETE", error_detail: null, created_at: iso(60 * 24 * 3), completed_at: iso(60 * 24 * 3 - 4) },
+  { id: 39, label: "IT basket stress", symbols: ["INFY.NS", "TCS.NS", "WIPRO.NS"], interval: "15m", start_date: iso(60 * 24 * 14), end_date: iso(60 * 24 * 4), total_trades: 0, institutional_trades: 0, developing_trades: 0, winning_trades: 0, win_rate_pct: null, profit_factor: null, max_drawdown_pct: null, total_pnl: null, status: "COMPLETE", error_detail: "Price cache did not cover the requested range", created_at: iso(60 * 24 * 4), completed_at: iso(60 * 24 * 4 - 1) },
 ];
 
 /* Synthetic intraday candles for the chart preview — explicitly demo-only. */

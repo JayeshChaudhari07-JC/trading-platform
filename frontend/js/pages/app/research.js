@@ -237,7 +237,7 @@ export function AppScannerPage() {
         body: slot,
         flush: true,
         foot: el("div", { class: "row-between wrap" },
-          el("span", { class: "small muted" }, d.scan_timestamp ? `Scan ${relativeTime(d.scan_timestamp)}` : "No scan timestamp"),
+          el("span", { class: "small muted" }, d.scan_timestamp ? `Scan ${relativeTime(d.scan_timestamp)}` : "No scan timestamp", d.market_session ? ` · session ${d.market_session}` : "", d.data_stale ? " · stale data" : "", d.scan_status && d.scan_status !== "ok" ? ` · ${d.scan_status}` : ""),
           el("span", { class: "small dim" }, "Trigger a scan from Diagnostics when the market window is open."),
         ),
       }),
@@ -352,7 +352,7 @@ export function BacktestingPage() {
       return;
     }
 
-    const completed = rows.filter((r) => r.status === "COMPLETED");
+    const completed = rows.filter((r) => r.status === "COMPLETE");
     const withResults = completed.filter((r) => r.total_trades > 0);
     const avgWin = withResults.length ? withResults.reduce((s, r) => s + (r.win_rate_pct || 0), 0) / withResults.length : null;
 
@@ -473,7 +473,7 @@ export function DiagnosticsPage() {
       tableCard.replaceChildren(
         el("div", { class: "card__head", style: { padding: "16px 16px 10px" } },
           el("div", {}, el("div", { class: "card__title" }, "Per-symbol rule breakdown"),
-            el("div", { class: "card__sub" }, d.scan_timestamp ? `Scan ${dateTime(d.scan_timestamp)}` : "No scan timestamp")),
+            el("div", { class: "card__sub" }, d.scan_timestamp ? `Scan ${dateTime(d.scan_timestamp)}` : "No scan timestamp", d.market_session ? ` · session ${d.market_session}` : "", d.data_stale ? " · stale data" : "", d.scan_status && d.scan_status !== "ok" ? ` · ${d.scan_status}` : "")),
           dataTag(diag.source),
         ),
         el("div", { class: "table-wrap" },

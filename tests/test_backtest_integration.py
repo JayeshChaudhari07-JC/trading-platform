@@ -19,10 +19,9 @@ async def test_backtest_runs_against_cached_candles(db_session):
     from app.services.backtest_engine import run_backtest
     from app.db.session import AsyncSessionLocal
 
-    await db_session.execute(delete(PriceCache))
     await db_session.commit()
 
-    start = IST.localize(datetime(2026, 8, 4, 9, 15))
+    start = datetime(2026, 8, 4, 9, 15)
     symbols = ["TEST.NS", "^NSEI", "NIFTYBEES.NS"]
     rows = []
     for sym in symbols:
@@ -51,5 +50,4 @@ async def test_backtest_runs_against_cached_candles(db_session):
         assert run.status == "COMPLETE"
         assert run.total_trades is not None
 
-    await db_session.execute(delete(PriceCache))
     await db_session.commit()

@@ -66,26 +66,6 @@ def _scan_result(specs: list[tuple[datetime, float, float, float]], symbol: str 
     }
 
 
-async def _reset(db):
-    from app.models.position import Position
-    from app.models.portfolio import Portfolio
-    from app.models.shadow_ledger import ShadowLedgerEntry
-    from app.services.paper_trading import get_or_create_portfolio
-
-    await db.execute(delete(Position))
-    await db.execute(delete(ShadowLedgerEntry))
-    await get_or_create_portfolio(db)
-    await db.execute(
-        update(Portfolio).where(Portfolio.id == 1).values(
-            available_capital=START_CAPITAL,
-            total_realized_pnl=0.0,
-            total_trades=0,
-            winning_trades=0,
-        )
-    )
-    await db.commit()
-
-
 async def _seed_position(db, symbol: str = SYMBOL, entry: float = ENTRY, qty: int = QTY,
                          stop_loss: float = 95.0, target: float = 110.0,
                          opened_at: datetime = OPENED_AT):
@@ -127,7 +107,6 @@ async def _positions(db):
 async def test_target_hit_fills_at_exact_target(db_session):
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session)
 
     batch = {SYMBOL: _scan_result([
@@ -161,7 +140,6 @@ async def test_stop_loss_wick_fills_at_exact_stop(db_session):
     from app.services.paper_trading import resolve_open_positions
 
     db = db_session
-    await _reset(db)
     await _seed_position(db)
 
     batch = {SYMBOL: _scan_result([
@@ -187,7 +165,6 @@ async def test_late_trigger_squares_off_at_1525(db_session):
     must still close intraday positions at the latest close."""
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session)
 
     batch = {SYMBOL: _scan_result([
@@ -211,7 +188,6 @@ async def test_same_bar_ambiguity_takes_conservative_stop(db_session):
     backtester's optimistic target-first tie-break."""
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session)
 
     batch = {SYMBOL: _scan_result([
@@ -261,7 +237,6 @@ async def test_eod_window_band_is_1515_to_1529():
 async def test_candle_before_open_cannot_close_position(db_session):
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session, opened_at=_utc_naive(_ist(4, 10, 30)))
 
     batch = {SYMBOL: _scan_result([
@@ -283,7 +258,6 @@ async def test_candle_before_open_cannot_close_position(db_session):
 async def test_eod_squareoff_closes_at_latest_close(db_session):
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session)
 
     batch = {SYMBOL: _scan_result([
@@ -308,7 +282,6 @@ async def test_eod_squareoff_closes_at_latest_close(db_session):
 async def test_outside_eod_window_does_not_force_close(db_session):
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session)
 
     batch = {SYMBOL: _scan_result([
@@ -329,7 +302,6 @@ async def test_outside_eod_window_does_not_force_close(db_session):
 async def test_duplicate_scan_does_not_double_close_or_double_credit(db_session):
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session)
 
     batch = {SYMBOL: _scan_result([
@@ -359,7 +331,6 @@ async def test_multiple_positions_all_close_and_capital_adds_up(db_session):
     drop one of them)."""
     from app.services.paper_trading import resolve_open_positions
 
-    await _reset(db_session)
     await _seed_position(db_session, symbol="AAA.NS")
     await _seed_position(db_session, symbol="BBB.NS", target=120.0, stop_loss=90.0)
 
@@ -411,7 +382,6 @@ async def test_shadow_ledger_logs_each_signal_once(db_session):
     from app.models.shadow_ledger import ShadowLedgerEntry
     from app.services.shadow_ledger import log_shadow_signals
 
-    await _reset(db_session)
 
     signal = {
         "symbol": "AAA.NS", "asset_type": "STOCK", "tier": "INSTITUTIONAL",
@@ -428,7 +398,7 @@ async def test_shadow_ledger_logs_each_signal_once(db_session):
     assert len(created) == 1
     assert again == [], "an already-tracked symbol must not be logged twice while OPEN"
 
-    rows = (await db_session.execute(select(ShadowLedgerEntry))).scalars().all()
+    rows = (await db_session.execute(select(ShadowLedgerEntry).where(ShadowLedgerEntry.symbol == "AAA.NS"))).scalars().all()
     assert len(rows) == 1
     assert rows[0].confidence_score == 87
     assert rows[0].target_1 == 110.0
@@ -444,13 +414,12 @@ async def test_shadow_ledger_entry_closed_by_shared_exit_logic(db_session):
     from app.models.shadow_ledger import ShadowLedgerEntry
     from app.services.shadow_ledger import log_shadow_signals, resolve_shadow_entries
 
-    await _reset(db_session)
     await log_shadow_signals(db_session, [{
         "symbol": SYMBOL, "asset_type": "STOCK", "tier": "DEVELOPING",
         "entry_price": ENTRY, "stop_loss": 95.0, "target": 110.0,
         "strength_score": 66, "rules_passed": [], "market_regime": "BULLISH",
     }])
-    entry = (await db_session.execute(select(ShadowLedgerEntry))).scalar_one()
+    entry = (await db_session.execute(select(ShadowLedgerEntry).where(ShadowLedgerEntry.symbol == "TEST.NS"))).scalar_one()
 
     # Entry times are real "now" (naive UTC); place candles after it at the
     # same instants the scanner would get back from Yahoo.
@@ -472,7 +441,7 @@ async def test_shadow_ledger_entry_closed_by_shared_exit_logic(db_session):
     assert second == []
 
     db_session.expire_all()
-    row = (await db_session.execute(select(ShadowLedgerEntry))).scalar_one()
+    row = (await db_session.execute(select(ShadowLedgerEntry).where(ShadowLedgerEntry.symbol == "TEST.NS"))).scalar_one()
     assert row.status == "CLOSED"
     assert row.exit_reason == "TARGET_HIT"
     assert row.exit_price == 110.0

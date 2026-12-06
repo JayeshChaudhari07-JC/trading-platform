@@ -23,11 +23,13 @@ from app.core.auth import (
 )
 from app.scheduler.jobs import start_scheduler, stop_scheduler
 from app.services.paper_trading import get_or_create_portfolio
+from app.services.scanner import hydrate_scan_caches
 from app.services.data_fetcher import fetch_all
 
 # Model imports kept here so they're available to the rest of the app at
 # import time (Alembic's env.py imports them separately for its own use).
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401
+from app.models import scan_snapshot, scan_attempt_status, scan_coordinator  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -170,6 +172,11 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as session:
         await _verify_migrations_applied(session)
         await get_or_create_portfolio(session)  # ensure the single portfolio row exists
+
+    try:
+        await hydrate_scan_caches()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Scan cache hydration failed: %s", exc)
 
     start_scheduler()
     asyncio.create_task(_check_watchlist_health())  # runs in background, doesn't block startup

@@ -83,6 +83,13 @@ class Settings(BaseSettings):
     SCAN_INTERVAL_MINUTES: int = 5
     DEFAULT_VIRTUAL_CAPITAL: float = 500_000.0
 
+    # Stage B paper-position entry controls (configurable defaults).
+    RISK_PER_TRADE_PCT: float = 0.01
+    MAX_POSITION_PCT_OF_CAPITAL: float = 0.25
+    MIN_RISK_REWARD: float = 1.0
+    MAX_QUOTE_AGE_SECONDS: int = 300
+    MAX_ENTRY_PRICE_DEVIATION_PCT: float = 0.02
+
     # Paper-trading market-close controls. Slippage is applied only when
     # EXIT_SLIPPAGE_BPS is greater than zero; a zero value means the fetched
     # market price is used unchanged. MAX_MARKET_PRICE_AGE_SECONDS rejects

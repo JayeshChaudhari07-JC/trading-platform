@@ -38,3 +38,15 @@ class DiagnosticsResponse(BaseModel):
     market_regime: str
     market_regime_detail: dict | None = None
     diagnostics: list[SymbolDiagnostic]
+
+    # Unified scan-status contract (Stage A).
+    scan_status: str = "never_scanned"
+    scan_state: str = "never_scanned"
+    market_session: str = "CLOSED"
+    market_session_status: str = "CLOSED"
+    data_stale: bool = False
+    is_stale: bool = False
+    last_scan_timestamp: datetime | None = None
+    last_scan_at: datetime | None = None
+    stale_after_seconds: int = 900
+    market_closed: bool = False

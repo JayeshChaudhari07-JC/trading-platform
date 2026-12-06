@@ -46,9 +46,32 @@ class SignalListResponse(BaseModel):
     signals: list[SignalResponse]
     developing_signals: list[SignalResponse] = []
 
+    # Unified scan-status contract (Stage A). All optional with safe defaults so
+    # older clients / cached payloads keep validating.
+    scan_status: str = "never_scanned"  # ok | market_closed | upstream_failed | never_scanned
+    scan_state: str = "never_scanned"
+    market_session: str = "CLOSED"  # OPEN | CLOSED
+    market_session_status: str = "CLOSED"
+    data_stale: bool = False
+    is_stale: bool = False
+    last_scan_timestamp: datetime | None = None
+    last_scan_at: datetime | None = None
+    stale_after_seconds: int = 900
+
 
 class MarketStatusResponse(BaseModel):
     is_market_open: bool
     is_signal_window: bool
     market_regime: str
     server_time_ist: datetime
+
+    # Unified scan-status contract (Stage A).
+    scan_status: str = "never_scanned"
+    scan_state: str = "never_scanned"
+    market_session: str = "CLOSED"
+    market_session_status: str = "CLOSED"
+    data_stale: bool = False
+    is_stale: bool = False
+    last_scan_timestamp: datetime | None = None
+    last_scan_at: datetime | None = None
+    stale_after_seconds: int = 900

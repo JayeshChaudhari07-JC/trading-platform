@@ -4,7 +4,8 @@ import secrets
 from datetime import datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
+import pytest_asyncio
+from httpx import AsyncClient, ASGITransport
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -22,26 +23,18 @@ def configured_auth(monkeypatch):
     return password
 
 
-@pytest.fixture
-def authed_client(configured_auth):
+@pytest_asyncio.fixture
+async def authed_client(configured_auth):
     from app.main import app
 
-    client = TestClient(app, follow_redirects=False)
-    login = client.post(
-        "/api/auth/login",
-        json={"password": configured_auth},
-        headers={"Origin": "http://testserver"},
-    )
-    assert login.status_code == 200
-    return client
-
-
-async def _reset(db):
-    from app.models.position import Position
-    from sqlalchemy import delete
-
-    await db.execute(delete(Position))
-    await db.commit()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as client:
+        login = await client.post(
+            "/api/auth/login",
+            json={"password": configured_auth},
+            headers={"Origin": "http://testserver"},
+        )
+        assert login.status_code == 200
+        yield client
 
 
 @pytest.mark.asyncio
@@ -50,7 +43,6 @@ async def test_portfolio_valuation_computes_unrealized_pnl(db_session, authed_cl
     from app.services.paper_trading import get_or_create_portfolio
     from app.api import portfolio as portfolio_api
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
     db_session.add(Position(
@@ -68,7 +60,7 @@ async def test_portfolio_valuation_computes_unrealized_pnl(db_session, authed_cl
 
     monkeypatch.setattr(portfolio_api, "fetch_all", fake_fetch)
 
-    response = authed_client.get("/api/portfolio/valuation")
+    response = await authed_client.get("/api/portfolio/valuation")
     assert response.status_code == 200
     body = response.json()
     assert body["positions_with_price"] == 1
@@ -83,7 +75,6 @@ async def test_portfolio_valuation_reports_missing_price(db_session, authed_clie
     from app.services.paper_trading import get_or_create_portfolio
     from app.api import portfolio as portfolio_api
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
     db_session.add(Position(
@@ -97,7 +88,7 @@ async def test_portfolio_valuation_reports_missing_price(db_session, authed_clie
 
     monkeypatch.setattr(portfolio_api, "fetch_all", fake_fetch)
 
-    response = authed_client.get("/api/portfolio/valuation")
+    response = await authed_client.get("/api/portfolio/valuation")
     assert response.status_code == 200
     body = response.json()
     assert body["positions_with_price"] == 0
@@ -110,7 +101,6 @@ async def test_analytics_performance_aggregates_closed_trades(db_session, authed
     from app.models.position import Position
     from sqlalchemy import delete
 
-    await db_session.execute(delete(Position))
     now = datetime.utcnow()
     db_session.add_all([
         Position(symbol="WIN.NS", entry_price=100.0, quantity=10, stop_loss=95.0,
@@ -122,7 +112,7 @@ async def test_analytics_performance_aggregates_closed_trades(db_session, authed
     ])
     await db_session.commit()
 
-    response = authed_client.get("/api/analytics/performance")
+    response = await authed_client.get("/api/analytics/performance")
     assert response.status_code == 200
     body = response.json()
     assert body["total_trades"] == 2
@@ -134,12 +124,13 @@ async def test_analytics_performance_aggregates_closed_trades(db_session, authed
     assert body["worst_trade_pnl"] == -50.0
 
 
-def test_new_read_endpoints_require_authentication(configured_auth):
+@pytest.mark.asyncio
+async def test_new_read_endpoints_require_authentication(configured_auth):
     from app.main import app
 
-    anonymous = TestClient(app, follow_redirects=False)
-    assert anonymous.get("/api/portfolio/valuation").status_code == 401
-    assert anonymous.get("/api/analytics/performance").status_code == 401
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as anonymous:
+        assert (await anonymous.get("/api/portfolio/valuation")).status_code == 401
+        assert (await anonymous.get("/api/analytics/performance")).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -148,7 +139,6 @@ async def test_close_position_uses_server_resolved_market_price(db_session, auth
     from app.services.paper_trading import get_or_create_portfolio
     from app.api import portfolio as portfolio_api
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
     position = Position(
@@ -170,7 +160,7 @@ async def test_close_position_uses_server_resolved_market_price(db_session, auth
 
     monkeypatch.setattr(portfolio_api, "resolve_market_exit_price", fake_resolve)
 
-    response = authed_client.post(f"/api/portfolio/positions/{position.id}/close", headers={"Origin": "http://testserver"})
+    response = await authed_client.post(f"/api/portfolio/positions/{position.id}/close", headers={"Origin": "http://testserver"})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "MANUALLY_CLOSED"
@@ -185,7 +175,6 @@ async def test_close_position_rejects_unavailable_market_price(db_session, authe
     from app.services.paper_trading import get_or_create_portfolio
     from app.api import portfolio as portfolio_api
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
     position = Position(
@@ -201,7 +190,7 @@ async def test_close_position_rejects_unavailable_market_price(db_session, authe
 
     monkeypatch.setattr(portfolio_api, "resolve_market_exit_price", fake_resolve)
 
-    response = authed_client.post(f"/api/portfolio/positions/{position.id}/close", headers={"Origin": "http://testserver"})
+    response = await authed_client.post(f"/api/portfolio/positions/{position.id}/close", headers={"Origin": "http://testserver"})
     assert response.status_code == 503
 
 
@@ -212,7 +201,6 @@ async def test_close_position_records_slippage_metadata(db_session, authed_clien
     from app.api import portfolio as portfolio_api
     from sqlalchemy import delete
 
-    await db_session.execute(delete(Position))
     await db_session.commit()
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
@@ -232,7 +220,7 @@ async def test_close_position_records_slippage_metadata(db_session, authed_clien
 
     monkeypatch.setattr(portfolio_api, "resolve_market_exit_price", fake_resolve)
 
-    response = authed_client.post(f"/api/portfolio/positions/{position.id}/close", headers={"Origin": "http://testserver"})
+    response = await authed_client.post(f"/api/portfolio/positions/{position.id}/close", headers={"Origin": "http://testserver"})
     assert response.status_code == 200
     body = response.json()
     assert body["exit_price"] == 107.0
@@ -245,7 +233,6 @@ async def test_analytics_drawdown_pct(db_session, authed_client):
     from app.models.position import Position
     from sqlalchemy import delete
 
-    await db_session.execute(delete(Position))
     await db_session.commit()
     now = datetime.utcnow()
     db_session.add_all([
@@ -254,7 +241,7 @@ async def test_analytics_drawdown_pct(db_session, authed_client):
     ])
     await db_session.commit()
 
-    response = authed_client.get("/api/analytics/performance")
+    response = await authed_client.get("/api/analytics/performance")
     assert response.status_code == 200
     body = response.json()
     assert body["max_drawdown_amount"] == 60.0

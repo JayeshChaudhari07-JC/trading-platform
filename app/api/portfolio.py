@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from datetime import datetime
 
+from app.config import settings
 from app.db.session import get_db
 from app.models.position import Position
 from app.models.signal import SignalHistory
@@ -22,6 +23,8 @@ from app.services.paper_trading import (
     get_or_create_portfolio,
     open_candidate_position,
     resolve_market_exit_price,
+    validate_trade_levels,
+    validate_entry_quote,
 )
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
@@ -79,7 +82,19 @@ async def open_new_position(payload: OpenPositionRequest, db: AsyncSession = Dep
     if signal is None:
         raise HTTPException(404, "Signal not found")
 
-    position = await open_position(db, signal)
+    if (signal.tier or "").upper() != "INSTITUTIONAL":
+        raise HTTPException(403, "Only institutional signals can be entered as paper positions")
+    direction = (signal.signal_type or "BUY").upper()
+    if not validate_trade_levels(direction, signal.entry_price, signal.stop_loss, signal.target):
+        raise HTTPException(400, "Invalid trade levels or risk/reward")
+    ok, message = await validate_entry_quote(signal.symbol, signal.entry_price)
+    if not ok:
+        raise HTTPException(400, message or "Invalid entry quote")
+
+    try:
+        position = await open_position(db, signal)
+    except HTTPException:
+        raise
     if position is None:
         raise HTTPException(400, "Insufficient available capital for this position")
     return position
@@ -93,7 +108,18 @@ async def open_candidate(payload: OpenCandidateRequest, db: AsyncSession = Depen
     signal_history — it's created lazily, at the moment someone acts on it,
     rather than eagerly on every scan like institutional signals are.
     """
-    position = await open_candidate_position(db, payload.model_dump())
+    data = payload.model_dump()
+    direction = (data.get("signal_type") or "BUY").upper()
+    entry = float(data["entry_price"])
+    stop = float(data["stop_loss"])
+    target = float(data["target"])
+    if not validate_trade_levels(direction, entry, stop, target):
+        raise HTTPException(400, "Invalid trade levels or risk/reward")
+    ok, message = await validate_entry_quote(data["symbol"], entry)
+    if not ok:
+        raise HTTPException(400, message or "Invalid entry quote")
+
+    position = await open_candidate_position(db, data)
     if position is None:
         raise HTTPException(400, "Insufficient available capital for this position")
     return position
@@ -174,6 +200,11 @@ async def _close_position_at_market(position_id: int, db: AsyncSession) -> Posit
     resolution = await resolve_market_exit_price(position.symbol)
     if resolution["price"] is None:
         raise HTTPException(503, resolution["error"] or "Market price unavailable")
+    fetched_at = resolution.get("fetched_at")
+    if fetched_at is not None:
+        age = (datetime.utcnow() - fetched_at).total_seconds()
+        if age > settings.MAX_QUOTE_AGE_SECONDS:
+            raise HTTPException(400, f"Quote is stale ({int(age)}s old)")
 
     return await close_position(
         db,

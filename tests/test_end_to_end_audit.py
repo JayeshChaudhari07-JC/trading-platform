@@ -32,19 +32,21 @@ def configured_auth(monkeypatch):
     return password
 
 
-@pytest.fixture
-def authed_client(configured_auth):
-    from app.main import app
-    from fastapi.testclient import TestClient
+import pytest_asyncio
+from httpx import AsyncClient, ASGITransport
 
-    client = TestClient(app, follow_redirects=False)
-    login = client.post(
-        "/api/auth/login",
-        json={"password": configured_auth},
-        headers={"Origin": "http://testserver"},
-    )
-    assert login.status_code == 200
-    return client
+@pytest_asyncio.fixture
+async def authed_client(configured_auth):
+    from app.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as client:
+        login = await client.post(
+            "/api/auth/login",
+            json={"password": configured_auth},
+            headers={"Origin": "http://testserver"},
+        )
+        assert login.status_code == 200
+        yield client
 
 
 def _session_timestamps(num_days, start_date):
@@ -74,27 +76,6 @@ def _build_raw(ts_list, close, volume):
     }
 
 
-async def _reset(db):
-    from app.models.position import Position
-    from app.models.portfolio import Portfolio
-    from app.models.signal import SignalHistory
-    from app.models.shadow_ledger import ShadowLedgerEntry
-    from app.services.paper_trading import get_or_create_portfolio
-    from sqlalchemy import delete, update
-
-    await db.execute(delete(Position))
-    await db.execute(delete(SignalHistory))
-    await db.execute(delete(ShadowLedgerEntry))
-    await get_or_create_portfolio(db)
-    await db.execute(update(Portfolio).where(Portfolio.id == 1).values(
-        available_capital=500000.0,
-        total_realized_pnl=0.0,
-        total_trades=0,
-        winning_trades=0,
-    ))
-    await db.commit()
-
-
 # ---------------------------------------------------------------------------
 # Priority 1 — Signal lifecycle end to end
 # ---------------------------------------------------------------------------
@@ -106,7 +87,6 @@ async def test_signal_lifecycle_end_to_end(db_session, authed_client, monkeypatc
     from app.models.signal import SignalHistory
     from sqlalchemy import select
 
-    await _reset(db_session)
 
     monkeypatch.setattr(scanner, "is_market_open", lambda now=None: True)
     monkeypatch.setattr(signal_engine, "check_time_window", lambda now=None: True)
@@ -162,7 +142,7 @@ async def test_signal_lifecycle_end_to_end(db_session, authed_client, monkeypatc
     assert persisted[-1].target == sig["target"]
 
     # Frontend-facing API returns the same signal.
-    resp = authed_client.get("/api/signals/")
+    resp = await authed_client.get("/api/signals/")
     assert resp.status_code == 200
     body = resp.json()
     assert body["signals"]
@@ -180,7 +160,6 @@ async def test_shadow_trading_lifecycle_and_persistence(db_session):
     from app.db.session import AsyncSessionLocal
     from sqlalchemy import select
 
-    await _reset(db_session)
 
     signal = {
         "symbol": "TEST.NS", "asset_type": "STOCK", "tier": "INSTITUTIONAL",
@@ -191,7 +170,7 @@ async def test_shadow_trading_lifecycle_and_persistence(db_session):
     created = await log_shadow_signals(db_session, [signal])
     assert len(created) == 1
 
-    entry = (await db_session.execute(select(ShadowLedgerEntry))).scalar_one()
+    entry = (await db_session.execute(select(ShadowLedgerEntry).where(ShadowLedgerEntry.symbol == "TEST.NS"))).scalar_one()
     assert entry.status == "OPEN"
     assert entry.pnl is None
 
@@ -229,7 +208,7 @@ async def test_shadow_trading_lifecycle_and_persistence(db_session):
 
     # Persisted across a fresh session (simulates restart).
     async with AsyncSessionLocal() as session:
-        row = (await session.execute(select(ShadowLedgerEntry))).scalar_one()
+        row = (await session.execute(select(ShadowLedgerEntry).where(ShadowLedgerEntry.symbol == "TEST.NS"))).scalar_one()
         assert row.status == "CLOSED"
         assert row.exit_reason == "TARGET_HIT"
         assert row.exit_price == 110.0
@@ -321,7 +300,6 @@ async def test_portfolio_valuation_missing_price(db_session, authed_client, monk
     from app.services.paper_trading import get_or_create_portfolio
     from app.api import portfolio as portfolio_api
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
     db_session.add(Position(symbol="MISSING.NS", entry_price=100.0, quantity=10,
@@ -333,7 +311,7 @@ async def test_portfolio_valuation_missing_price(db_session, authed_client, monk
 
     monkeypatch.setattr(portfolio_api, "fetch_all", fake_fetch)
 
-    resp = authed_client.get("/api/portfolio/valuation")
+    resp = await authed_client.get("/api/portfolio/valuation")
     assert resp.status_code == 200
     body = resp.json()
     assert body["positions_with_price"] == 0
@@ -346,10 +324,9 @@ async def test_analytics_edge_cases(db_session, authed_client):
     from app.models.position import Position
     from sqlalchemy import delete
 
-    await db_session.execute(delete(Position))
     await db_session.commit()
 
-    resp = authed_client.get("/api/analytics/performance")
+    resp = await authed_client.get("/api/analytics/performance")
     assert resp.status_code == 200
     body = resp.json()
     assert body["total_trades"] == 0
@@ -363,7 +340,7 @@ async def test_analytics_edge_cases(db_session, authed_client):
                            realized_pnl=100.0, opened_at=now, closed_at=now))
     await db_session.commit()
 
-    resp = authed_client.get("/api/analytics/performance")
+    resp = await authed_client.get("/api/analytics/performance")
     body = resp.json()
     assert body["total_trades"] == 1
     assert body["winning_trades"] == 1
@@ -383,7 +360,6 @@ async def test_close_at_market_alias_ignores_client_exit_price(db_session, authe
     from app.services.paper_trading import get_or_create_portfolio
     from app.api import portfolio as portfolio_api
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
     position = Position(symbol="TEST.NS", entry_price=100.0, quantity=10, stop_loss=95.0,
@@ -404,7 +380,7 @@ async def test_close_at_market_alias_ignores_client_exit_price(db_session, authe
         pass
 
     # First call via canonical endpoint.
-    r1 = authed_client.post(f"/api/portfolio/positions/{position.id}/close?exit_price=999",
+    r1 = await authed_client.post(f"/api/portfolio/positions/{position.id}/close?exit_price=999",
                             headers={"Origin": "http://testserver"})
     assert r1.status_code == 200
     assert r1.json()["exit_price"] == 108.5
@@ -415,7 +391,7 @@ async def test_close_at_market_alias_ignores_client_exit_price(db_session, authe
         status="OPEN", exit_price=None, realized_pnl=None, closed_at=None))
     await db_session.commit()
 
-    r2 = authed_client.post(f"/api/portfolio/positions/{position.id}/close-at-market?exit_price=999",
+    r2 = await authed_client.post(f"/api/portfolio/positions/{position.id}/close-at-market?exit_price=999",
                             headers={"Origin": "http://testserver"})
     assert r2.status_code == 200
     assert r2.json()["exit_price"] == 108.5

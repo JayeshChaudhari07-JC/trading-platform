@@ -205,7 +205,7 @@ function renderActivity(root, closed, p, source) {
   }
   root.replaceChildren(head, el("div", { class: "activity" },
     ...closed.slice(0, 6).map((t) => el("div", { class: "activity__item" },
-      el("div", { class: "activity__dot" }, icon(t.status === "TARGET_HIT" ? "check" : t.status === "STOP_HIT" ? "close" : "minus")),
+      el("div", { class: "activity__dot" }, icon(t.status === "TARGET_HIT" ? "check" : t.status === "SL_HIT" ? "close" : "minus")),
       el("div", { class: "activity__body" },
         el("b", {}, t.symbol.replace(".NS", "")), " ", statusBadge(t.status).textContent, " at ", el("span", { class: "mono" }, inr(t.exit_price)),
         el("div", { class: "xs dim" }, "Entry ", el("span", { class: "mono" }, inr(t.entry_price)), " · Qty ", t.quantity),

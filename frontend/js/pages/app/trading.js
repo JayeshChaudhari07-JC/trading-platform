@@ -146,8 +146,8 @@ export function HistoryPage() {
     };
 
     const statusOptions = [
-      { id: "ALL", label: "All" }, { id: "TARGET_HIT", label: "Target hit" }, { id: "STOP_HIT", label: "Stop hit" },
-      { id: "EOD_SQUARE_OFF", label: "EOD square-off" }, { id: "MANUALLY_CLOSED", label: "Manual close" },
+      { id: "ALL", label: "All" }, { id: "TARGET_HIT", label: "Target hit" }, { id: "SL_HIT", label: "Stop hit" },
+      { id: "EOD_EXIT", label: "EOD square-off" }, { id: "MANUALLY_CLOSED", label: "Manual close" },
     ];
 
     const seg = segmented(statusOptions, { active: "ALL", onChange: (id) => { activeStatus = id; renderTable(); } });

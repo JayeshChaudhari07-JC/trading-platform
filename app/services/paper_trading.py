@@ -1,4 +1,6 @@
 """Paper trading against the single shared portfolio."""
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from datetime import datetime
@@ -41,6 +43,92 @@ def calculate_quantity(available_capital: float, entry_price: float) -> int:
     if entry_price <= 0:
         return 0
     return int(available_capital // entry_price)
+
+
+# NOTE: Direction is inferred in the database layer from stop_loss relative to
+# entry_price (stop above entry => SELL). This avoids a schema migration but
+# assumes persisted levels are valid; an explicit direction column would be
+# safer and can be added later with a compatible migration.
+def validate_trade_levels(direction: str, entry_price: float, stop_loss: float, target: float) -> bool:
+    direction = (direction or "").upper()
+    if direction not in ("BUY", "SELL"):
+        return False
+    if entry_price <= 0 or stop_loss <= 0 or target <= 0:
+        return False
+    if direction == "BUY":
+        if not (stop_loss < entry_price < target):
+            return False
+    else:
+        if not (target < entry_price < stop_loss):
+            return False
+    risk_per_share = abs(entry_price - stop_loss)
+    reward_per_share = abs(target - entry_price)
+    if risk_per_share <= 0:
+        return False
+    if (reward_per_share / risk_per_share) < settings.MIN_RISK_REWARD:
+        return False
+    return True
+
+
+def risk_based_quantity(available_capital: float, entry_price: float, stop_loss: float) -> int:
+    if entry_price <= 0 or available_capital <= 0:
+        return 0
+    risk_per_share = abs(entry_price - stop_loss)
+    if risk_per_share <= 0:
+        return 0
+    max_risk_money = available_capital * settings.RISK_PER_TRADE_PCT
+    qty_risk = int(max_risk_money // risk_per_share)
+    qty_alloc = int((available_capital * settings.MAX_POSITION_PCT_OF_CAPITAL) // entry_price)
+    return max(0, min(qty_risk, qty_alloc))
+
+
+async def fetch_latest_quote(symbol: str):
+    """Return (price, fetched_at_naive_utc, error)."""
+    try:
+        fetched = await fetch_all([symbol], interval="15m", rng="1d")
+    except Exception as exc:  # noqa: BLE001
+        return None, None, f"Market data request failed: {exc}"
+    if not fetched:
+        return None, None, "No market data returned"
+    item = fetched[0]
+    if item.get("error"):
+        return None, None, str(item["error"])
+    df = chart_result_to_df(item.get("raw"))
+    if df is None or len(df) == 0:
+        return None, None, "No usable price candles"
+    last = df.iloc[-1]
+    try:
+        price = float(last["close"])
+    except (TypeError, ValueError):
+        return None, None, "Invalid market price"
+    if not (price > 0):
+        return None, None, "Invalid market price"
+    fetched_at = last["timestamp"]
+    try:
+        import pandas as pd
+    except Exception:  # noqa: BLE001
+        pd = None
+    if pd is not None and isinstance(fetched_at, pd.Timestamp):
+        fetched_at = fetched_at.to_pydatetime()
+    if getattr(fetched_at, "tzinfo", None) is not None:
+        fetched_at = fetched_at.astimezone(timezone.utc).replace(tzinfo=None)
+    return price, fetched_at, None
+
+
+async def validate_entry_quote(symbol: str, entry_price: float):
+    price, fetched_at, error = await fetch_latest_quote(symbol)
+    if error or price is None:
+        return False, error or "Quote unavailable"
+    now = datetime.utcnow()
+    age = (now - fetched_at).total_seconds() if fetched_at is not None else None
+    if age is not None and age > settings.MAX_QUOTE_AGE_SECONDS:
+        return False, f"Quote is stale ({int(age)}s old)"
+    if price <= 0:
+        return False, "Invalid market price"
+    deviation = abs(entry_price - price) / price
+    if deviation > settings.MAX_ENTRY_PRICE_DEVIATION_PCT:
+        return False, f"Entry price deviates {deviation:.2%} from latest quote"
+    return True, None
 
 
 async def resolve_market_exit_price(symbol: str) -> dict:
@@ -144,18 +232,52 @@ async def open_candidate_position(db: AsyncSession, candidate: dict) -> Position
     db.add(record)
     await db.flush()  # assigns record.id without a full commit yet
 
-    return await open_position(db, record)
+    try:
+        position = await open_position(db, record, commit=False)
+    except HTTPException:
+        await db.rollback()
+        raise
+    if position is None:
+        await db.rollback()
+        return None
+    await db.commit()
+    await db.refresh(position)
+    await db.refresh(record)
+    return position
 
 
-async def open_position(db: AsyncSession, signal: SignalHistory) -> Position | None:
+async def open_position(db: AsyncSession, signal: SignalHistory, commit: bool = True) -> Position | None:
+    direction = (signal.signal_type or "BUY").upper()
+    if not validate_trade_levels(direction, signal.entry_price, signal.stop_loss, signal.target):
+        return None
+
     portfolio = await get_or_create_portfolio(db)
-
-    qty = calculate_quantity(portfolio.available_capital, signal.entry_price)
+    qty = risk_based_quantity(portfolio.available_capital, signal.entry_price, signal.stop_loss)
     if qty <= 0:
         return None
 
     cost = qty * signal.entry_price
-    portfolio.available_capital -= cost
+
+    existing = await db.execute(
+        select(Position).where(
+            Position.symbol == signal.symbol, Position.status == "OPEN"
+        )
+    )
+    if existing.scalar_one_or_none() is not None:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="An OPEN position already exists for this symbol")
+
+    result = await db.execute(
+        update(Portfolio)
+        .where(Portfolio.id == PORTFOLIO_ID, Portfolio.available_capital >= cost)
+        .values(available_capital=Portfolio.available_capital - cost)
+    )
+    if result.rowcount == 0:
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
+        return None
 
     position = Position(
         signal_id=signal.id,
@@ -167,7 +289,14 @@ async def open_position(db: AsyncSession, signal: SignalHistory) -> Position | N
         status="OPEN",
     )
     db.add(position)
-    await db.commit()
+    try:
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="An OPEN position already exists for this symbol")
     await db.refresh(position)
     return position
 
@@ -181,7 +310,8 @@ async def close_position(
     price_fetched_at: datetime | None = None,
     slippage_bps: float | None = None,
 ) -> Position:
-    pnl = round((exit_price - position.entry_price) * position.quantity, 2)
+    is_sell = position.stop_loss > position.entry_price
+    pnl = round(((position.entry_price - exit_price) if is_sell else (exit_price - position.entry_price)) * position.quantity, 2)
     position.exit_price = exit_price
     position.realized_pnl = pnl
     position.status = outcome
@@ -218,7 +348,8 @@ async def _close_position_atomic(db: AsyncSession, position: Position,
     available_capital + ?`) rather than an in-Python read-modify-write, so two
     exits closed by different scans can't lose each other's credit either.
     """
-    pnl = round((exit_price - position.entry_price) * position.quantity, 2)
+    is_sell = position.stop_loss > position.entry_price
+    pnl = round(((position.entry_price - exit_price) if is_sell else (exit_price - position.entry_price)) * position.quantity, 2)
     proceeds = position.quantity * exit_price
     closed_at = datetime.utcnow()
 
@@ -295,7 +426,9 @@ async def resolve_open_positions(db: AsyncSession, batch_15m: dict,
         if not candles:
             continue  # no fresh data for this symbol this cycle — try next scan
 
-        hit = resolve_exit(candles, position.opened_at, position.target, position.stop_loss)
+        is_sell = position.stop_loss > position.entry_price
+        direction = "SELL" if is_sell else "BUY"
+        hit = resolve_exit(candles, position.opened_at, position.target, position.stop_loss, direction)
         if hit:
             outcome, exit_price, exit_ts = hit
             price_source = "AUTO_EXIT"
@@ -322,7 +455,7 @@ async def resolve_open_positions(db: AsyncSession, batch_15m: dict,
             "quantity": position.quantity,
             "exit_price": exit_price,
             "outcome": outcome,
-            "realized_pnl": round((exit_price - position.entry_price) * position.quantity, 2),
+            "realized_pnl": round(((position.entry_price - exit_price) if is_sell else (exit_price - position.entry_price)) * position.quantity, 2),
         })
 
     return closed

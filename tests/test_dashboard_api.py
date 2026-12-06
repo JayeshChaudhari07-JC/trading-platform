@@ -10,7 +10,8 @@ import sys
 from datetime import datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
+import pytest_asyncio
+from httpx import AsyncClient, ASGITransport
 from sqlalchemy import delete, update
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -30,27 +31,18 @@ def configured_auth(monkeypatch):
     return password
 
 
-@pytest.fixture
-def authed_client(configured_auth):
+@pytest_asyncio.fixture
+async def authed_client(configured_auth):
     from app.main import app
 
-    client = TestClient(app, follow_redirects=False)
-    login = client.post(
-        "/api/auth/login",
-        json={"password": configured_auth},
-        headers={"Origin": "http://testserver"},
-    )
-    assert login.status_code == 200
-    return client
-
-
-async def _reset(db):
-    from app.models.position import Position
-    from app.models.shadow_ledger import ShadowLedgerEntry
-
-    await db.execute(delete(Position))
-    await db.execute(delete(ShadowLedgerEntry))
-    await db.commit()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as client:
+        login = await client.post(
+            "/api/auth/login",
+            json={"password": configured_auth},
+            headers={"Origin": "http://testserver"},
+        )
+        assert login.status_code == 200
+        yield client
 
 
 async def test_trade_history_returns_only_closed_trades_newest_first(db_session, authed_client):
@@ -58,7 +50,6 @@ async def test_trade_history_returns_only_closed_trades_newest_first(db_session,
     from app.models.portfolio import Portfolio
     from app.services.paper_trading import get_or_create_portfolio
 
-    await _reset(db_session)
     await get_or_create_portfolio(db_session)
 
     now = datetime.utcnow()
@@ -74,7 +65,7 @@ async def test_trade_history_returns_only_closed_trades_newest_first(db_session,
     ])
     await db_session.commit()
 
-    response = authed_client.get("/api/portfolio/history")
+    response = await authed_client.get("/api/portfolio/history")
     assert response.status_code == 200
     rows = response.json()
 
@@ -82,14 +73,14 @@ async def test_trade_history_returns_only_closed_trades_newest_first(db_session,
     assert rows[0]["realized_pnl"] == -50.0
 
     # Limit is clamped server-side rather than trusted blindly.
-    assert len(authed_client.get("/api/portfolio/history?limit=1").json()) == 1
+    assert len((await authed_client.get("/api/portfolio/history?limit=1")).json()) == 1
 
 
 async def test_trade_history_requires_authentication(configured_auth):
     from app.main import app
 
-    anonymous = TestClient(app, follow_redirects=False)
-    assert anonymous.get("/api/portfolio/history").status_code == 401
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as anonymous:
+        assert (await anonymous.get("/api/portfolio/history")).status_code == 401
 
 
 async def test_shadow_ledger_endpoint_returns_entries_and_counts(db_session, authed_client):
@@ -97,7 +88,6 @@ async def test_shadow_ledger_endpoint_returns_entries_and_counts(db_session, aut
     from app.models.shadow_ledger import ShadowLedgerEntry
     from sqlalchemy import select
 
-    await _reset(db_session)
     await log_shadow_signals(db_session, [
         {"symbol": "INST.NS", "asset_type": "STOCK", "tier": "INSTITUTIONAL",
          "entry_price": 100.0, "stop_loss": 95.0, "target": 110.0,
@@ -115,7 +105,7 @@ async def test_shadow_ledger_endpoint_returns_entries_and_counts(db_session, aut
     ))
     await db_session.commit()
 
-    response = authed_client.get("/api/shadow-ledger/")
+    response = await authed_client.get("/api/shadow-ledger/")
     assert response.status_code == 200
 
     body = response.json()
@@ -133,8 +123,8 @@ async def test_shadow_ledger_endpoint_returns_entries_and_counts(db_session, aut
 async def test_shadow_ledger_endpoint_requires_authentication(configured_auth):
     from app.main import app
 
-    anonymous = TestClient(app, follow_redirects=False)
-    assert anonymous.get("/api/shadow-ledger/").status_code == 401
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as anonymous:
+        assert (await anonymous.get("/api/shadow-ledger/")).status_code == 401
 
 
 async def test_dashboard_endpoints_are_read_only(authed_client):
@@ -146,5 +136,6 @@ async def test_dashboard_endpoints_are_read_only(authed_client):
     """
     for method in ("post", "put", "patch", "delete"):
         for path in ("/api/portfolio/history", "/api/shadow-ledger/"):
-            status = getattr(authed_client, method)(path).status_code
+            fn = getattr(authed_client, method)
+            status = (await fn(path)).status_code
             assert status in (403, 405), f"{method.upper()} {path} unexpectedly routed: {status}"
