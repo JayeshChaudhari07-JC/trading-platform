@@ -168,6 +168,7 @@ const LIBRARY = [
 ];
 
 export function IndicatorLibraryPage() {
+  const loadPage = pageLoader();
   let family = "ALL";
   const grid = el("div", { class: "grid grid--3" });
   const families = ["ALL", ...Array.from(new Set(LIBRARY.map((i) => i.family)))];
@@ -186,7 +187,45 @@ export function IndicatorLibraryPage() {
     })));
   };
 
-  setTimeout(draw);
+  const symbolInput = el("input", { class: "input", value: "RELIANCE.NS", style: { maxWidth: "180px", height: "32px" } });
+  const snapshotSlot = el("div");
+  let interval = "15m";
+  const loadSnapshot = async () => {
+    snapshotSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
+    const symbol = (symbolInput.value || "").trim().toUpperCase() || "RELIANCE.NS";
+    const res = await loadPage(() => api.indicators(symbol, interval), () => null);
+    const ind = res.data;
+    if (!ind || res.source === "error") {
+      snapshotSlot.replaceChildren(res.source === "auth" ? authState() : errorState(res.error || "No data"));
+      return;
+    }
+    const rows = (ind.indicators && typeof ind.indicators === "object") ? Object.entries(ind.indicators) : [];
+    snapshotSlot.replaceChildren(
+      card({
+        title: `Live indicator snapshot — ${symbol}`,
+        subtitle: `${interval} · source ${ind.source || "—"}${ind.is_stale ? " (stale)" : ""}`,
+        source: res.source,
+        body: el("div", { class: "stack", style: { gap: "10px" } },
+          ind.insufficient_history ? notice(el("span", {}, "Insufficient history for indicators on this interval."), "warn") : null,
+          ind.error ? notice(el("span", {}, "Error: ", String(ind.error)), "warn") : null,
+          rows.length
+            ? el("div", { class: "grid grid--2", style: { gap: "6px" } },
+                ...rows.slice(0, 24).map(([k, v]) => el("div", { class: "row-between" },
+                  el("span", { class: "xs dim" }, k),
+                  el("span", { class: "mono xs" }, v == null ? "—" : (typeof v === "number" ? v.toFixed(4) : String(v)))
+                ))
+              )
+            : el("div", { class: "small muted" }, "No indicator snapshot available."),
+        ),
+      }),
+    );
+  };
+  const intervalSeg = segmented(
+    ["1m", "5m", "15m", "1h", "1d"].map((i) => ({ id: i, label: i })),
+    { active: "15m", onChange: (id) => { interval = id; loadSnapshot(); } }
+  );
+
+  setTimeout(() => { draw(); loadSnapshot(); });
 
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
     pageHead({
@@ -196,6 +235,18 @@ export function IndicatorLibraryPage() {
     }),
     notice(el("span", {}, el("b", {}, "Availability is literal. "), "Indicators marked “needs tick data” are not approximated from candles anywhere in this product."), "warn"),
     grid,
+    card({
+      title: "Live snapshot",
+      subtitle: "Computed from real market data via /api/indicators/{symbol}.",
+      body: el("div", { class: "stack", style: { gap: "10px" } },
+        el("div", { class: "row wrap", style: { gap: "8px" } },
+          el("label", { class: "small muted" }, "Symbol ", symbolInput),
+          el("button", { class: "btn btn--sm", onclick: () => { loadSnapshot(); } }, "Load"),
+          intervalSeg,
+        ),
+        snapshotSlot,
+      ),
+    }),
   );
 }
 
