@@ -162,6 +162,26 @@ async def _auto_preserve_records():
         models_to_track.append(SignalHistory)
     except Exception:
         pass
+    try:
+        from app.models.watchlist import WatchlistItem
+        models_to_track.append(WatchlistItem)
+    except Exception:
+        pass
+    try:
+        from app.models.alert import Alert
+        models_to_track.append(Alert)
+    except Exception:
+        pass
+    try:
+        from app.models.portfolio import Portfolio
+        models_to_track.append(Portfolio)
+    except Exception:
+        pass
+    try:
+        from app.models.user import User
+        models_to_track.append(User)
+    except Exception:
+        pass
 
     engine = None
     # Capture original baseline once
@@ -177,6 +197,12 @@ async def _auto_preserve_records():
             engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
             SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
             async with SessionLocal() as s:
+                try:
+                    from app.services.paper_trading import get_or_create_portfolio
+                    p = await get_or_create_portfolio(s)
+                    await s.commit()
+                except Exception:
+                    pass
                 for m in models_to_track:
                     try:
                         rows = (await s.execute(select(m.id))).scalars().all()

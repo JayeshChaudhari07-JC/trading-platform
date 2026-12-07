@@ -30,16 +30,24 @@ IST = pytz.timezone("Asia/Kolkata")
 PORTFOLIO_ID = 1  # legacy pre-multi-user row; never assigned to a new account
 
 
-async def get_or_create_portfolio(db: AsyncSession, user_id: int | None = None) -> Portfolio:
+async def get_or_create_portfolio(db: AsyncSession, user_id: int | None = None, for_update: bool = False) -> Portfolio:
     """Return the portfolio owned by ``user_id``.
 
     ``user_id=None`` selects the preserved legacy row (id=1). A user's own
     portfolio is created lazily if registration did not already create one.
+
+    When ``for_update`` is True the selected row is locked (``SELECT ... FOR
+    UPDATE``) so concurrent callers serialize on the portfolio row instead of
+    racing on capital reservation / duplicate positions.
     """
+    stmt = select(Portfolio)
     if user_id is None:
-        result = await db.execute(select(Portfolio).where(Portfolio.id == PORTFOLIO_ID))
+        stmt = stmt.where(Portfolio.id == PORTFOLIO_ID)
     else:
-        result = await db.execute(select(Portfolio).where(Portfolio.user_id == user_id))
+        stmt = stmt.where(Portfolio.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    result = await db.execute(stmt)
     portfolio = result.scalar_one_or_none()
     if portfolio is None:
         portfolio = Portfolio(
@@ -271,7 +279,7 @@ async def open_position(
     if not validate_trade_levels(direction, signal.entry_price, signal.stop_loss, signal.target):
         return None
 
-    portfolio = await get_or_create_portfolio(db, user_id)
+    portfolio = await get_or_create_portfolio(db, user_id, for_update=True)
     qty = risk_based_quantity(portfolio.available_capital, signal.entry_price, signal.stop_loss)
     if qty <= 0:
         return None
@@ -279,11 +287,13 @@ async def open_position(
     cost = qty * signal.entry_price
 
     existing = await db.execute(
-        select(Position).where(
+        select(Position)
+        .where(
             Position.user_id == user_id,
             Position.symbol == signal.symbol,
             Position.status == "OPEN",
         )
+        .with_for_update()
     )
     if existing.scalar_one_or_none() is not None:
         await db.rollback()

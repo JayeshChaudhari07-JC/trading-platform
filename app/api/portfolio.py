@@ -29,7 +29,7 @@ from app.services.indicators import chart_result_to_df
 from app.services.market_data import _sanitize_provider_error
 from app.services.paper_trading import (
     open_position,
-    close_position,
+    _close_position_atomic,
     get_or_create_portfolio,
     open_candidate_position,
     resolve_market_exit_price,
@@ -235,7 +235,7 @@ async def _close_position_at_market(
         if age > settings.MAX_QUOTE_AGE_SECONDS:
             raise HTTPException(400, f"Quote is stale ({int(age)}s old)")
 
-    return await close_position(
+    closed = await _close_position_atomic(
         db,
         position,
         float(resolution["price"]),
@@ -244,6 +244,11 @@ async def _close_position_at_market(
         price_fetched_at=resolution["fetched_at"],
         slippage_bps=resolution.get("slippage_bps"),
     )
+    if not closed:
+        raise HTTPException(status_code=400, detail="Position already closed")
+
+    await db.refresh(position)
+    return position
 
 
 @router.post("/positions/{position_id}/close", response_model=PositionResponse)
