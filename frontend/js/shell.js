@@ -206,15 +206,16 @@ function sidebar() {
         el("div", { class: "sidebar__label" }, group.group),
         ...group.items.map((item) => el("a", {
           class: "nav-item", href: item.href, "data-nav": item.href,
+          ...(group.group === "Administration" ? { "data-admin-nav": "", hidden: true } : {}),
         }, icon(item.icon), el("span", { class: "grow truncate" }, item.label))),
       )),
     ),
     el("div", { class: "sidebar__foot" },
       el("div", { class: "sidebar__user" },
-        el("span", { class: "avatar" }, initials("JAYU Trader")),
+        el("span", { class: "avatar", "data-user-initials": "" }, initials(SESSION.user?.email || "JAYU")),
         el("div", { class: "grow truncate" },
-          el("div", { class: "small strong", style: { color: "var(--text)" } }, "Trading desk"),
-          el("small", {}, "Paper account · single session"),
+          el("div", { class: "small strong", style: { color: "var(--text)" }, "data-user-email": "" }, SESSION.user?.email || "Trading desk"),
+          el("small", { "data-user-role": "" }, SESSION.user ? `${SESSION.user.role} account` : "Paper account"),
         ),
       ),
       el("button", {
@@ -234,7 +235,10 @@ function drawer() {
     brand("/app"),
     ...APP_NAV.map((group) => el("div", { class: "sidebar__group" },
       el("div", { class: "sidebar__label" }, group.group),
-      ...group.items.map((item) => el("a", { class: "nav-item", href: item.href, "data-nav": item.href }, icon(item.icon), item.label)),
+      ...group.items.map((item) => el("a", {
+        class: "nav-item", href: item.href, "data-nav": item.href,
+        ...(group.group === "Administration" ? { "data-admin-nav": "", hidden: true } : {}),
+      }, icon(item.icon), item.label)),
     )),
     // Account links are reachable from the topbar icons on desktop, but the
     // collapsed workspace needs them inside the drawer as well.
@@ -265,6 +269,41 @@ export function closeDrawer() {
   document.body.classList.remove("is-locked");
 }
 
+let identityPromise = null;
+
+function paintIdentity() {
+  const user = SESSION.user;
+  document.querySelectorAll("[data-user-email]").forEach((node) => {
+    node.textContent = user?.email || "Trading desk";
+  });
+  document.querySelectorAll("[data-user-role]").forEach((node) => {
+    node.textContent = user ? `${user.role} account · paper` : "Paper account";
+  });
+  document.querySelectorAll("[data-user-initials]").forEach((node) => {
+    node.textContent = initials(user?.email || "JAYU");
+  });
+  document.querySelectorAll("[data-admin-nav]").forEach((node) => {
+    node.hidden = user?.role !== "admin";
+  });
+}
+
+/* The session cookie is HttpOnly, so the SPA asks the server who it is once
+   per page load. Admin navigation stays hidden until that answer arrives. */
+async function hydrateIdentity() {
+  if (SESSION.user) { paintIdentity(); return; }
+  if (!identityPromise) {
+    identityPromise = api.me()
+      .then((data) => {
+        SESSION.authenticated = true;
+        SESSION.user = data.user;
+      })
+      .catch(() => { /* signed out: middleware already redirects /app */ })
+      .finally(() => { identityPromise = null; });
+  }
+  await identityPromise;
+  paintIdentity();
+}
+
 export function renderAppShell(root, { title, subtitle, actions }) {
   root.replaceChildren(
     el("div", { class: "shell" },
@@ -285,7 +324,7 @@ export function renderAppShell(root, { title, subtitle, actions }) {
             el("span", { class: "topbar__pulse", id: "connState" }, el("i", { class: "pulse pulse--off" }), "Checking…"),
             el("a", { class: "icon-btn", href: "/app/notifications", "aria-label": "Notifications" }, icon("bell")),
             el("a", { class: "icon-btn", href: "/app/settings", "aria-label": "Account settings" }, icon("settings")),
-            el("a", { class: "avatar", href: "/app/profile", "aria-label": "Profile" }, initials("JAYU")),
+            el("a", { class: "avatar", href: "/app/profile", "aria-label": "Profile", "data-user-initials": "" }, initials(SESSION.user?.email || "JAYU")),
           ),
         ),
         el("main", { class: "content", id: "main" }, el("div", { id: "route-outlet" })),
@@ -294,6 +333,8 @@ export function renderAppShell(root, { title, subtitle, actions }) {
     ),
   );
   drawerRef = root.querySelector("#appDrawer");
+  paintIdentity();
+  void hydrateIdentity();
 }
 
 export function setActiveNav(active) {

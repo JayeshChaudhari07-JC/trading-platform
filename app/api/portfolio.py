@@ -1,9 +1,18 @@
+"""Paper portfolio endpoints, strictly scoped to the authenticated account.
+
+Every query carries ``Position.user_id == current_user.id`` (or
+``Portfolio.user_id``) so one account can never observe or close another's
+positions. Closing someone else's position id yields 404, not 403, so the API
+does not confirm that the id exists.
+"""
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from datetime import datetime
 
+from app.api.deps import get_current_user
 from app.config import settings
+from app.core.auth import AuthUser
 from app.db.session import get_db
 from app.models.position import Position
 from app.models.signal import SignalHistory
@@ -31,15 +40,24 @@ router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
 
 @router.get("/", response_model=PortfolioResponse)
-async def get_portfolio(db: AsyncSession = Depends(get_db)):
-    portfolio = await get_or_create_portfolio(db)
+async def get_portfolio(
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    portfolio = await get_or_create_portfolio(db, user.id)
 
-    open_result = await db.execute(select(Position).where(Position.status == "OPEN"))
+    open_result = await db.execute(
+        select(Position).where(Position.status == "OPEN", Position.user_id == user.id)
+    )
     open_positions = open_result.scalars().all()
 
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     closed_result = await db.execute(
-        select(Position).where(Position.status != "OPEN", Position.closed_at >= today_start)
+        select(Position).where(
+            Position.status != "OPEN",
+            Position.closed_at >= today_start,
+            Position.user_id == user.id,
+        )
     )
     closed_today = closed_result.scalars().all()
 
@@ -58,17 +76,16 @@ async def get_portfolio(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/history", response_model=list[PositionResponse])
-async def get_trade_history(limit: int = 100, db: AsyncSession = Depends(get_db)):
-    """Closed paper trades, newest first — for the dashboard's Trade History view.
-
-    Read-only and intentionally narrow: unlike get_portfolio() (which returns
-    only today's closes for the daily summary), this spans the whole history
-    so the tab isn't empty on a quiet day.
-    """
+async def get_trade_history(
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    """Closed paper trades for this account, newest first."""
     limit = max(1, min(limit, 500))
     result = await db.execute(
         select(Position)
-        .where(Position.status != "OPEN")
+        .where(Position.status != "OPEN", Position.user_id == user.id)
         .order_by(desc(Position.closed_at), desc(Position.id))
         .limit(limit)
     )
@@ -76,7 +93,11 @@ async def get_trade_history(limit: int = 100, db: AsyncSession = Depends(get_db)
 
 
 @router.post("/positions/open", response_model=PositionResponse)
-async def open_new_position(payload: OpenPositionRequest, db: AsyncSession = Depends(get_db)):
+async def open_new_position(
+    payload: OpenPositionRequest,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
     result = await db.execute(select(SignalHistory).where(SignalHistory.id == payload.signal_id))
     signal = result.scalar_one_or_none()
     if signal is None:
@@ -92,7 +113,7 @@ async def open_new_position(payload: OpenPositionRequest, db: AsyncSession = Dep
         raise HTTPException(400, message or "Invalid entry quote")
 
     try:
-        position = await open_position(db, signal)
+        position = await open_position(db, signal, user.id)
     except HTTPException:
         raise
     if position is None:
@@ -101,12 +122,15 @@ async def open_new_position(payload: OpenPositionRequest, db: AsyncSession = Dep
 
 
 @router.post("/positions/open-candidate", response_model=PositionResponse)
-async def open_candidate(payload: OpenCandidateRequest, db: AsyncSession = Depends(get_db)):
+async def open_candidate(
+    payload: OpenCandidateRequest,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
     """
     Opens a paper position directly from a DEVELOPING-tier card's computed
     values. This is the only path that writes a developing-tier signal to
-    signal_history — it's created lazily, at the moment someone acts on it,
-    rather than eagerly on every scan like institutional signals are.
+    signal_history — it's created lazily, at the moment someone acts on it.
     """
     data = payload.model_dump()
     direction = (data.get("signal_type") or "BUY").upper()
@@ -119,22 +143,21 @@ async def open_candidate(payload: OpenCandidateRequest, db: AsyncSession = Depen
     if not ok:
         raise HTTPException(400, message or "Invalid entry quote")
 
-    position = await open_candidate_position(db, data)
+    position = await open_candidate_position(db, data, user.id)
     if position is None:
         raise HTTPException(400, "Insufficient available capital for this position")
     return position
 
 
 @router.get("/valuation", response_model=PortfolioValuationResponse)
-async def get_portfolio_valuation(db: AsyncSession = Depends(get_db)):
-    """Mark-to-market valuation of open paper positions using live prices.
-
-    Prices come from the same market-data provider as the scanner. A
-    position whose price cannot be fetched is reported with
-    ``price_available=False`` and a null P&L rather than being dropped, so
-    the UI can show why a number is missing instead of silently hiding it.
-    """
-    result = await db.execute(select(Position).where(Position.status == "OPEN"))
+async def get_portfolio_valuation(
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    """Mark-to-market valuation of this account's open paper positions."""
+    result = await db.execute(
+        select(Position).where(Position.status == "OPEN", Position.user_id == user.id)
+    )
     open_positions = result.scalars().all()
 
     symbols = list(dict.fromkeys(p.symbol for p in open_positions))
@@ -189,8 +212,12 @@ async def get_portfolio_valuation(db: AsyncSession = Depends(get_db)):
     )
 
 
-async def _close_position_at_market(position_id: int, db: AsyncSession) -> Position:
-    result = await db.execute(select(Position).where(Position.id == position_id))
+async def _close_position_at_market(
+    position_id: int, db: AsyncSession, user_id: int
+) -> Position:
+    result = await db.execute(
+        select(Position).where(Position.id == position_id, Position.user_id == user_id)
+    )
     position = result.scalar_one_or_none()
     if position is None:
         raise HTTPException(404, "Position not found")
@@ -218,16 +245,24 @@ async def _close_position_at_market(position_id: int, db: AsyncSession) -> Posit
 
 
 @router.post("/positions/{position_id}/close", response_model=PositionResponse)
-async def close_existing_position(position_id: int, db: AsyncSession = Depends(get_db)):
+async def close_existing_position(
+    position_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
     """Close an open paper position at the server-resolved market price.
 
-    The endpoint intentionally does not accept an exit price from the
-    client. Any legacy ``exit_price`` query parameter is ignored.
+    The endpoint intentionally does not accept an exit price from the client.
+    Any legacy ``exit_price`` query parameter is ignored.
     """
-    return await _close_position_at_market(position_id, db)
+    return await _close_position_at_market(position_id, db, user.id)
 
 
 @router.post("/positions/{position_id}/close-at-market", response_model=PositionResponse)
-async def close_position_at_market(position_id: int, db: AsyncSession = Depends(get_db)):
+async def close_position_at_market(
+    position_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
     """Explicit alias for the server-side market close path."""
-    return await _close_position_at_market(position_id, db)
+    return await _close_position_at_market(position_id, db, user.id)

@@ -4,7 +4,7 @@ import {
   PricingPage, BrokersPage, AboutPage, ContactPage, FaqPage,
 } from "./pages/public/marketing.js";
 import { TermsPage, PrivacyPage, RiskDisclosurePage } from "./pages/public/legal.js";
-import { LoginPage, RegisterPage, ForgotPasswordPage } from "./pages/public/auth.js";
+import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from "./pages/public/auth.js";
 import { OverviewPage, SignalsPage, SignalDetailPage } from "./pages/app/overview.js";
 import { PositionsPage, HistoryPage, PortfolioPage, WatchlistPage, AnalyticsPage } from "./pages/app/trading.js";
 import { ChartsPage, IndicatorLibraryPage, AppScannerPage, StrategyExplorerPage, BacktestingPage, DiagnosticsPage } from "./pages/app/research.js";
@@ -35,6 +35,7 @@ export const routes = [
   { path: "/login", shell: "auth", title: "Sign in", view: () => LoginPage() },
   { path: "/register", shell: "auth", title: "Registration", view: () => RegisterPage() },
   { path: "/forgot-password", shell: "auth", title: "Password recovery", view: () => ForgotPasswordPage() },
+  { path: "/reset-password", shell: "auth", title: "Reset password", view: () => ResetPasswordPage() },
 
   /* ---------------- workspace ---------------- */
   { path: "/app", shell: "app", title: "Overview", view: () => OverviewPage() },

@@ -58,8 +58,22 @@ class Settings(BaseSettings):
     # SQLite and standard PostgreSQL URLs that need no extra arguments.
     DATABASE_CONNECT_ARGS: dict = {}
     ENVIRONMENT: str = "production"
+    # Legacy single-user verifier. Retained so an existing deployment's env
+    # keeps loading; it is no longer used for sign-in once accounts exist.
     AUTH_PASSWORD_HASH: str | None = None
     AUTH_SESSION_SECRET: str | None = None
+
+    # Public origin used to build password-reset links.
+    APP_BASE_URL: str | None = None
+
+    # Optional SMTP delivery for password resets. With no SMTP_HOST the token
+    # is created but never emailed; operators can issue a link locally.
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: str | None = None
+    SMTP_USE_TLS: bool = True
+    MAIL_FROM: str = "no-reply@jayu.local"
 
     @model_validator(mode="before")
     @classmethod

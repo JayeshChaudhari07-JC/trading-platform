@@ -41,7 +41,7 @@ async def test_duplicate_open_position_rejected(db_session):
     await db_session.commit()
     await db_session.refresh(signal)
 
-    first = await open_position(db_session, signal)
+    first = await open_position(db_session, signal, None)
     assert first is not None
 
     second_signal = SignalHistory(
@@ -54,7 +54,7 @@ async def test_duplicate_open_position_rejected(db_session):
     await db_session.refresh(second_signal)
 
     with pytest.raises(HTTPException) as exc:
-        await open_position(db_session, second_signal)
+        await open_position(db_session, second_signal, None)
     assert exc.value.status_code == 409
 
 
@@ -81,7 +81,7 @@ async def test_concurrent_capital_reservation_does_not_overdraw(db_session):
 
     positions = []
     for s in signals:
-        pos = await open_position(db_session, s)
+        pos = await open_position(db_session, s, None)
         positions.append(pos)
 
     portfolio = (await db_session.execute(select(Portfolio).where(Portfolio.id == 1))).scalar_one()
@@ -143,7 +143,7 @@ async def test_concurrent_same_symbol_entries(db_session):
         async with AsyncSessionLocal() as session:
             sig = await session.get(SignalHistory, signal_id)
             try:
-                pos = await open_position(session, sig)
+                pos = await open_position(session, sig, None)
                 return ("ok", pos.id if pos is not None else None)
             except HTTPException as exc:
                 return ("http", exc.status_code)
@@ -197,7 +197,7 @@ async def test_concurrent_limited_capital_entries(db_session):
     async def worker(signal_id):
         async with AsyncSessionLocal() as session:
             sig = await session.get(SignalHistory, signal_id)
-            pos = await open_position(session, sig)
+            pos = await open_position(session, sig, None)
             return pos.id if pos is not None else None
 
     results = await asyncio.gather(*(worker(i) for i in ids))
@@ -338,9 +338,9 @@ async def test_failed_entry_does_not_change_capital_or_history(db_session, authe
     from app.models.portfolio import Portfolio
     from app.models.position import Position
 
-    await get_or_create_portfolio(db_session)
-    # Force zero available capital so entry fails after validation passes.
-    portfolio = (await db_session.execute(select(Portfolio).where(Portfolio.id == 1))).scalar_one()
+    # This test drives the authenticated API, so it must act on that account's
+    # own portfolio, not the preserved legacy row.
+    portfolio = await get_or_create_portfolio(db_session, authed_client.account["id"])
     portfolio.available_capital = 0.0
     await db_session.commit()
 
@@ -364,9 +364,13 @@ async def test_failed_entry_does_not_change_capital_or_history(db_session, authe
     )
     assert response.status_code == 400
 
-    positions = (await db_session.execute(select(Position))).scalars().all()
+    positions = (await db_session.execute(
+        select(Position).where(Position.user_id == authed_client.account["id"])
+    )).scalars().all()
     assert len(positions) == 0
-    capital = (await db_session.execute(select(Portfolio).where(Portfolio.id == 1))).scalar_one().available_capital
+    capital = (await db_session.execute(
+        select(Portfolio).where(Portfolio.user_id == authed_client.account["id"])
+    )).scalar_one().available_capital
     assert capital == 0.0
 
 
@@ -376,28 +380,19 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def configured_auth(monkeypatch):
-    from app.config import settings
-    from app.core.auth import clear_login_failures, hash_password
+    from tests.multiuser_support import configure_auth
 
-    password = secrets.token_urlsafe(24)
-    monkeypatch.setattr(settings, "AUTH_PASSWORD_HASH", hash_password(password))
-    monkeypatch.setattr(settings, "AUTH_SESSION_SECRET", secrets.token_urlsafe(48))
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    clear_login_failures("testclient")
-    return password
+    return configure_auth(monkeypatch)
 
 
 @pytest.fixture
 def authed_client(configured_auth):
     from app.main import app
+    from fastapi.testclient import TestClient
+    from tests.multiuser_support import sync_register
 
     client = TestClient(app, follow_redirects=False)
-    login = client.post(
-        "/api/auth/login",
-        json={"password": configured_auth},
-        headers={"Origin": "http://testserver"},
-    )
-    assert login.status_code == 200
+    client.account = sync_register(client)
     return client
 
 
@@ -418,7 +413,7 @@ async def test_open_candidate_failed_entry_does_not_leave_orphan(db_session):
         "entry_price": 100.0, "stop_loss": 95.0, "target": 110.0,
         "atr_value": 1.0, "market_regime": "BULLISH", "tier": "DEVELOPING",
     }
-    result = await open_candidate_position(db_session, candidate)
+    result = await open_candidate_position(db_session, candidate, None)
     assert result is None
     after = len((await db_session.execute(select(SignalHistory))).scalars().all())
     assert after == before

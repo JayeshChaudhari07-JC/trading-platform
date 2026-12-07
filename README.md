@@ -115,33 +115,63 @@ nse-platform/
 └── .env.example
 ```
 
-## Single-password access
+## Multi-user accounts and access control
 
-The dashboard, API, and signal WebSocket require a single password.
-Sessions use a signed, expiring, HttpOnly cookie. The public `/health`
-endpoint returns only a minimal liveness status; it does not report
-environment or credential information.
+Every account has its own email, scrypt password verifier, portfolio, virtual
+capital, positions, watchlist and alerts. Accounts are isolated server-side:
+a foreign resource id answers 404, never another user's data.
 
-Configure these values in the deployment platform's secret settings:
+- `AUTH_SESSION_SECRET` — required, at least 32 bytes. It signs CSRF tokens and
+  makes the app fail closed when misconfigured. Generate locally with
+  `python -c "import secrets; print(secrets.token_urlsafe(48))"` and store it as
+  a deployment secret; never commit the value.
+- `APP_BASE_URL` — optional public origin used to build password-reset links
+  (e.g. `https://trading-platform-test.onrender.com`).
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`,
+  `MAIL_FROM` — optional. Without SMTP, reset tokens are issued but not emailed;
+  an operator can deliver a link with `scripts/manage_users.py reset-link`.
 
-- `AUTH_PASSWORD_HASH` — an scrypt password verifier, generated locally
-  with `python scripts/generate_auth_hash.py`. The helper prompts without
-  echoing the password. Store its output directly as a deployment secret;
-  do not commit it or include it in logs.
-- `AUTH_SESSION_SECRET` — a random secret of at least 32 bytes. Generate it
-  locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`
-  and store it as a deployment secret. Treat the printed value as sensitive;
-  do not commit it or include it in logs.
+`AUTH_PASSWORD_HASH` is no longer used for sign-in. It is still accepted by the
+settings model so an existing deployment's environment keeps loading.
 
-Both settings are required. The application fails closed if either is
-missing or invalid. For local HTTP development, set `ENVIRONMENT=development`
-so the session cookie is not marked `Secure`; deployed environments must
-use HTTPS, where the cookie is marked `Secure`. The logout button clears
-the browser's session cookie. Sessions expire after eight hours.
+Authentication properties:
 
-This application-level protection has not been verified against a live
-deployment. Confirm HTTPS, secret configuration, and protected routes on
-the actual deployed service before treating it as production-secure.
+- Passwords: scrypt (N=2^14), 12–256 characters, hashed off the event loop.
+- Sessions: 256-bit random token in an HttpOnly, SameSite=Strict, Secure (outside
+  development) cookie; the database stores only its SHA-256 digest, so logout,
+  password reset and account disable revoke access immediately. 8-hour expiry.
+- CSRF: signed double-submit `csrf_token` cookie plus `X-CSRF-Token` header on
+  every authenticated write, together with the Origin/Host check.
+- Rate limits: login 5/15 min, registration 10/h, password reset requests 5/h
+  (per client IP, in-memory — use a shared store if you run several processes).
+- Roles: `user` and `admin`. Registration always creates `user`; there is no
+  default administrator and no default password. Promote an existing account
+  with `python scripts/manage_users.py promote <email>`.
+
+Admin endpoints are `/api/admin/users` (list/get) and `PATCH /api/admin/users/{id}`
+(role, active). Admins cannot change their own access, and the last active admin
+cannot be removed. Input validation is server-side; passwords, session tokens
+and reset tokens are never returned by the API.
+
+For local HTTP development set `ENVIRONMENT=development` so cookies are not
+marked `Secure`. Deployed environments must use HTTPS.
+
+### Upgrading an existing single-user database
+
+Migration `0011_multiuser_accounts` creates the identity tables and adds a
+**nullable** `user_id` to `portfolio`, `positions`, `watchlist_items` and
+`alerts`. It does not assign existing rows to any account. Pre-existing rows
+stay `user_id IS NULL`, are preserved, and are never served to a registered
+user. Assigning them is an explicit operator action:
+
+```bash
+python scripts/manage_users.py list                      # accounts + legacy row counts
+python scripts/manage_users.py assign-legacy --email owner@example.com   # dry run
+python scripts/manage_users.py assign-legacy --email owner@example.com --confirm ASSIGN-LEGACY-DATA
+```
+
+Review `docs/multiuser-migration-plan.md` before applying the migration. Do not
+run it against a deployed database without an approved backup and change window.
 
 ## The refined 6-Rule Engine
 
@@ -239,6 +269,7 @@ export DATABASE_URL="<production connection string>"
 alembic upgrade head
 ```
 
+Current head is `0011_multiuser_accounts` (multi-user identity and ownership).
 `app/main.py` no longer runs `Base.metadata.create_all` — schema is
 entirely Alembic's responsibility now. This matters if you're testing
 locally against a brand new empty database: run `alembic upgrade head`

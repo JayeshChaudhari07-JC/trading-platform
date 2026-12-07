@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 import asyncio
+import hmac
 import logging
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,22 +16,22 @@ from app.config import settings
 from app.db.session import AsyncSessionLocal
 from app.api.router import api_router
 from app.core.auth import (
-    AuthConfigurationError,
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
     SESSION_COOKIE_NAME,
+    AuthConfigurationError,
     is_same_origin,
-    is_valid_session_token,
+    is_valid_csrf_token,
     validate_auth_configuration,
 )
+from app.services.accounts import resolve_session
 from app.scheduler.jobs import start_scheduler, stop_scheduler
-from app.services.paper_trading import get_or_create_portfolio
-from app.services.scanner import hydrate_scan_caches
-from app.services.data_fetcher import fetch_all
 
 # Model imports kept here so they're available to the rest of the app at
 # import time (Alembic's env.py imports them separately for its own use).
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401
 from app.models import scan_snapshot, scan_attempt_status, scan_coordinator  # noqa: F401
-from app.models import watchlist, alert  # noqa: F401
+from app.models import watchlist, alert, user  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -50,9 +51,19 @@ PUBLIC_GET_PATHS = frozenset({
     "/", "/features", "/trading-indicators", "/ai-signals", "/strategies",
     "/market-scanner", "/pricing", "/brokers", "/about", "/contact", "/faq",
     "/terms", "/privacy", "/risk-disclosure",
-    "/login", "/register", "/forgot-password",
+    "/login", "/register", "/forgot-password", "/reset-password",
 })
 PUBLIC_PREFIXES = ("/styles/", "/js/")
+
+# Unauthenticated POST endpoints. Every one of these is Origin-checked, and
+# each applies its own rate limit and validation.
+PUBLIC_POST_PATHS = frozenset({
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/logout",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+})
 
 # Paths that are never the SPA shell.
 RESERVED_EXACT = {"/docs", "/redoc", "/openapi.json"}
@@ -68,6 +79,8 @@ def _is_public_path(path: str, method: str) -> bool:
 
 def _is_reserved(path: str) -> bool:
     return path == "/api" or path.startswith("/api/") or path in RESERVED_EXACT
+
+
 logger = logging.getLogger("nse_platform.startup")
 
 
@@ -78,6 +91,8 @@ async def _check_watchlist_health():
     a stale ticker after NSE's quarterly F&O review, without needing to run
     scripts/validate_watchlist.py manually after every deploy.
     """
+    from app.services.data_fetcher import fetch_all
+
     try:
         results = await fetch_all(settings.full_watchlist, interval="15m", rng="1d")
         dead = [r["symbol"] for r in results if r["error"] is not None]
@@ -96,11 +111,11 @@ async def _check_watchlist_health():
 async def _verify_migrations_applied(session):
     """
     Fails fast and LOUDLY if migrations haven't actually been applied,
-    instead of letting the first real query (get_or_create_portfolio,
-    below) crash with a confusing "no such table" error that gives no clue
-    about the actual cause. This does not bypass anything — the app still
-    refuses to start under the same underlying condition — it just makes
-    that condition immediately diagnosable instead of a mystery.
+    instead of letting the first real query crash with a confusing
+    "no such table" error that gives no clue about the actual cause. This does
+    not bypass anything — the app still refuses to start under the same
+    underlying condition — it just makes that condition immediately
+    diagnosable instead of a mystery.
 
     Root causes this catches: DATABASE_URL pointing at an empty/wrong
     database, or `alembic upgrade head` never having run before this
@@ -156,25 +171,24 @@ async def _verify_migrations_applied(session):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        validate_auth_configuration(
-            settings.AUTH_PASSWORD_HASH,
-            settings.AUTH_SESSION_SECRET,
-        )
+        validate_auth_configuration(settings.AUTH_SESSION_SECRET)
     except AuthConfigurationError as exc:
         raise RuntimeError(str(exc)) from None
 
-    # Schema management is now Alembic's job, not this app's — migrations
-    # run via `alembic upgrade head` before this process starts (see
-    # render.yaml's startCommand and the README migration guide). Running
-    # create_all here too would risk it silently creating a table Alembic
-    # doesn't know about, then `alembic upgrade head` failing with
-    # "table already exists" on the next migration.
-
+    # Schema management is Alembic's job, not this app's — migrations run via
+    # `alembic upgrade head` before this process starts (see render.yaml's
+    # startCommand and the README migration guide). create_all here would risk
+    # silently creating a table Alembic doesn't know about.
+    #
+    # No portfolio row is created here: pre-multi-user deployments keep their
+    # legacy row untouched, and every new account gets its own portfolio at
+    # registration. Creating a global row on startup would make a brand-new
+    # database look like it had legacy data.
     async with AsyncSessionLocal() as session:
         await _verify_migrations_applied(session)
-        await get_or_create_portfolio(session)  # ensure the single portfolio row exists
 
     try:
+        from app.services.scanner import hydrate_scan_caches
         await hydrate_scan_caches()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Scan cache hydration failed: %s", exc)
@@ -188,7 +202,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="NSE Intraday Signal Platform",
     description="Single-service deployment: 6-rule institutional engine + embedded dashboard.",
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
@@ -202,6 +216,9 @@ app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="js")
 
 @app.middleware("http")
 async def require_authenticated_session(request: Request, call_next):
+    path = request.url.path
+
+    # 1. CSRF: every state-changing request must come from this exact origin.
     if request.method not in ("GET", "HEAD", "OPTIONS") and not is_same_origin(
         request.headers.get("origin"),
         request.headers.get("host"),
@@ -212,36 +229,36 @@ async def require_authenticated_session(request: Request, call_next):
             headers={"Cache-Control": "no-store"},
         )
 
-    if request.url.path in ("/health", "/health/db", "/api/auth/login", "/api/auth/logout") or _is_public_path(
-        request.url.path, request.method
+    # 2. Anonymous surface: health, auth endpoints, marketing pages + assets.
+    if path in ("/health", "/health/db") or path in PUBLIC_POST_PATHS or _is_public_path(
+        path, request.method
     ):
         response = await call_next(request)
-        if request.url.path != "/health":
+        if path != "/health":
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    # 3. Fail closed when the deployment is missing its signing secret.
     try:
-        validate_auth_configuration(
-            settings.AUTH_PASSWORD_HASH,
-            settings.AUTH_SESSION_SECRET,
-        )
+        validate_auth_configuration(settings.AUTH_SESSION_SECRET)
     except AuthConfigurationError:
         return JSONResponse(
             status_code=503,
             content={"detail": "Authentication is unavailable."},
             headers={"Cache-Control": "no-store"},
         )
-    assert settings.AUTH_SESSION_SECRET is not None
 
-    if not is_valid_session_token(
-        request.cookies.get(SESSION_COOKIE_NAME),
-        settings.AUTH_SESSION_SECRET,
-    ):
+    # 4. Resolve the DB-backed session. Revoked/expired sessions fail here, so
+    # logout and password reset invalidate access immediately.
+    raw_token = request.cookies.get(SESSION_COOKIE_NAME)
+    async with AsyncSessionLocal() as session:
+        auth_user = await resolve_session(session, raw_token)
+    if auth_user is None:
         if request.method in ("GET", "HEAD") and (
-            request.url.path == "/app" or request.url.path.startswith("/app/")
+            path == "/app" or path.startswith("/app/")
         ):
             return RedirectResponse(
-                f"/login?next={quote(request.url.path)}",
+                f"/login?next={quote(path)}",
                 status_code=303,
                 headers={"Cache-Control": "no-store"},
             )
@@ -250,9 +267,27 @@ async def require_authenticated_session(request: Request, call_next):
             content={"detail": "Authentication required."},
             headers={"Cache-Control": "no-store"},
         )
+    request.state.user = auth_user
+
+    # 5. CSRF double-submit: header must match the signed, JS-readable cookie.
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        header_value = request.headers.get(CSRF_HEADER_NAME)
+        cookie_value = request.cookies.get(CSRF_COOKIE_NAME)
+        assert settings.AUTH_SESSION_SECRET is not None
+        if (
+            not header_value
+            or not cookie_value
+            or not hmac.compare_digest(header_value, cookie_value)
+            or not is_valid_csrf_token(cookie_value, settings.AUTH_SESSION_SECRET)
+        ):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "CSRF validation failed."},
+                headers={"Cache-Control": "no-store"},
+            )
 
     response = await call_next(request)
-    if request.url.path != "/health":
+    if path != "/health":
         response.headers["Cache-Control"] = "no-store"
     return response
 

@@ -12,15 +12,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 @pytest.fixture
 def configured_auth(monkeypatch):
-    from app.config import settings
-    from app.core.auth import clear_login_failures, hash_password
+    from tests.multiuser_support import configure_auth
 
-    password = secrets.token_urlsafe(24)
-    monkeypatch.setattr(settings, "AUTH_PASSWORD_HASH", hash_password(password))
-    monkeypatch.setattr(settings, "AUTH_SESSION_SECRET", secrets.token_urlsafe(48))
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    clear_login_failures("testclient")
-    return password
+    return configure_auth(monkeypatch)
 
 
 @pytest_asyncio.fixture
@@ -30,11 +24,11 @@ async def authed_client(configured_auth, monkeypatch):
     monkeypatch.setattr(main_mod, "stop_scheduler", lambda: None)
     monkeypatch.setattr(main_mod, "_check_watchlist_health", lambda: None)
     from app.main import app
+    from tests.multiuser_support import async_register
+
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        login = await client.post("/api/auth/login", json={"password": configured_auth},
-                                  headers={"Origin": "http://testserver"})
-        assert login.status_code == 200, login.text
+        client.account = await async_register(client)
         yield client
 
 

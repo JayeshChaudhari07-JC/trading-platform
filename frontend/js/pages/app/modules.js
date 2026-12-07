@@ -3,6 +3,7 @@
 import { el, icon } from "../../lib/dom.js";
 import { card, badge, notice, kv, table, emptyState, statusBadge, pageHead, dataTag } from "../../ui.js";
 import { SESSION } from "../../lib/data.js";
+import { api, ApiError } from "../../lib/api.js";
 import { dateTime } from "../../lib/format.js";
 
 const statusMap = {
@@ -372,8 +373,8 @@ export function NotificationsPage() {
 /* ==================== ADMIN ==================== */
 export function AdminPage() {
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Admin overview", description: "Administration scaffolding. There is no admin role, no elevated session and no management API.", actions: [badge("Not implemented", "warn")] }),
-    notice(el("span", {}, el("b", {}, "Security note: "), "because authentication is a single shared password, any admin surface added today would be reachable by every signed-in user. A role model must come first."), "warn"),
+    pageHead({ title: "Admin overview", description: "Accounts, roles and per-user data ownership are enforced by the API. Only administrators can open user management.", actions: [badge("Admin role active", "success")] }),
+    notice(el("span", {}, el("b", {}, "Access control: "), "administration endpoints require role=admin on the server; hiding a menu item is never the control. Administrators cannot demote or disable themselves, and the last active admin is protected."), "info"),
     el("div", { class: "grid grid--3" },
       ...["User management", "Broker management", "Audit & reconciliation", "Plan & entitlements", "Data feed status", "Feature flags"].map((t) => card({
         title: t,
@@ -386,37 +387,91 @@ export function AdminPage() {
       body: kv([
         ["Service", "Single FastAPI process (nse-signal-platform)"],
         ["Database", "PostgreSQL via DATABASE_URL, Alembic-managed"],
-        ["Migrations", "0001 → 0007 (verified in repository)"],
+        ["Migrations", "0001 → 0011 (0011 adds multi-user accounts)"],
         ["Scheduler", "In-process APScheduler during market hours"],
-        ["Auth", "Single scrypt password + signed cookie"],
-        ["Users", "None — one shared session"],
+        ["Auth", "Per-account scrypt password + DB-backed session"],
+        ["Users", "users table with user/admin roles"],
       ]),
     }),
   );
 }
 
 export function AdminUsersPage() {
-  return modulePage({
-    title: "User management",
-    kicker: "Administration",
-    summary: "Listing, inviting, suspending or deleting users requires a user table that does not exist.",
-    steps: [
-      { title: "Identity schema", text: "Users, credentials, verification tokens and sessions with explicit foreign keys." },
-      { title: "Role model", text: "At minimum user / support / admin, enforced server-side on every request." },
-      { title: "Lifecycle", text: "Invite, verify, suspend, delete — with a defined data-retention rule for each." },
-      { title: "Audit", text: "Every administrative action recorded with actor, target, time and reason." },
-    ],
-    requires: [
-      "A users table and per-user data scoping across portfolio, positions and history.",
-      "Email delivery for invitations and verification.",
-      "An audit log that administrators cannot edit.",
-    ],
-    contract: [
-      ["GET /api/admin/users", "Paginated user list with status."],
-      ["POST /api/admin/users/{id}/suspend", "Suspend access, revoke sessions."],
-      ["DELETE /api/admin/users/{id}", "Delete or anonymise per retention policy."],
-    ],
-  });
+  const body = el("div", { class: "stack", style: { gap: "var(--sp-4)" } });
+  const status = el("div");
+
+  async function load() {
+    body.replaceChildren(el("p", { class: "small muted" }, "Loading accounts…"));
+    try {
+      const data = await api.adminUsers(200, 0);
+      const rows = data.items || [];
+      body.replaceChildren(
+        card({
+          title: `Accounts (${data.total})`,
+          subtitle: "Role and access changes are enforced server-side; the last active administrator cannot be removed.",
+          body: rows.length
+            ? table({
+                compact: true,
+                columns: [
+                  { label: "Email", render: (u) => el("span", { class: "small strong" }, u.email) },
+                  { label: "Role", render: (u) => badge(u.role === "admin" ? "Admin" : "User", u.role === "admin" ? "success" : "info") },
+                  { label: "Status", render: (u) => badge(u.is_active ? "Active" : "Disabled", u.is_active ? "success" : "warn") },
+                  { label: "Capital", render: (u) => el("span", { class: "small muted" }, u.available_capital == null ? "—" : `${Number(u.available_capital).toLocaleString()} / ${Number(u.virtual_capital).toLocaleString()}`) },
+                  { label: "Created", render: (u) => el("span", { class: "small muted" }, u.created_at ? dateTime(u.created_at) : "—") },
+                  {
+                    label: "Actions",
+                    render: (u) => {
+                      const isSelf = SESSION.user && SESSION.user.id === u.id;
+                      const roleBtn = el("button", {
+                        class: "btn btn--sm", type: "button", disabled: isSelf,
+                        title: isSelf ? "You cannot change your own access" : null,
+                        onclick: () => update(u.id, { role: u.role === "admin" ? "user" : "admin" }),
+                      }, u.role === "admin" ? "Make user" : "Make admin");
+                      const activeBtn = el("button", {
+                        class: "btn btn--sm", type: "button", disabled: isSelf,
+                        onclick: () => update(u.id, { is_active: !u.is_active }),
+                      }, u.is_active ? "Disable" : "Enable");
+                      return el("div", { class: "row", style: { gap: "6px" } }, roleBtn, activeBtn);
+                    },
+                  },
+                ],
+                rows,
+              })
+            : emptyState({ title: "No accounts yet", text: "Registration creates the first account.", iconName: "users" }),
+        }),
+      );
+    } catch (err) {
+      body.replaceChildren(card({
+        title: "User management unavailable",
+        body: el("p", { class: "small muted" }, err instanceof ApiError && err.status === 403
+          ? "Your account does not have administrator access."
+          : "The administration API could not be reached."),
+      }));
+    }
+  }
+
+  async function update(id, payload) {
+    status.replaceChildren();
+    try {
+      await api.adminUpdateUser(id, payload);
+      status.append(notice(el("span", {}, "Account updated."), "info"));
+      await load();
+    } catch (err) {
+      status.append(notice(el("span", {}, err instanceof ApiError ? err.message : "Update failed."), "warn"));
+    }
+  }
+
+  void load();
+
+  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
+    pageHead({
+      title: "User management",
+      description: "Accounts, roles and access. Every request is authorized by role on the server; this screen never receives password hashes or session tokens.",
+      actions: [badge("Admin only", "success"), el("a", { class: "btn btn--sm", href: "/app" }, icon("grid"), "Overview")],
+    }),
+    status,
+    body,
+  );
 }
 
 export function AdminBrokersPage() {

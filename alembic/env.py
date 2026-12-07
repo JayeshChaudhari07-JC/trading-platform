@@ -15,6 +15,7 @@ from app.db.base import Base
 # Import every model so Base.metadata is fully populated before autogenerate
 # compares it against the live database schema.
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401
+from app.models import user  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)

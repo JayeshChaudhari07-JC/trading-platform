@@ -1,7 +1,7 @@
 /* Loads from the verified API, falling back to clearly-labelled demo fixtures. */
 import { api } from "./api.js";
 
-export const SESSION = { checked: false, authenticated: false };
+export const SESSION = { checked: false, authenticated: false, user: null };
 
 /* Every request belongs to the page render that started it. A page binds that
    generation once (pageLoader) so a follow-up request that only starts after an

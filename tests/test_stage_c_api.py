@@ -102,15 +102,9 @@ async def _make_signal(symbol, direction="BUY", tier="INSTITUTIONAL",
 
 @pytest.fixture
 def configured_auth(monkeypatch):
-    from app.config import settings
-    from app.core.auth import clear_login_failures, hash_password
+    from tests.multiuser_support import configure_auth
 
-    password = secrets.token_urlsafe(24)
-    monkeypatch.setattr(settings, "AUTH_PASSWORD_HASH", hash_password(password))
-    monkeypatch.setattr(settings, "AUTH_SESSION_SECRET", secrets.token_urlsafe(48))
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    clear_login_failures("testclient")
-    return password
+    return configure_auth(monkeypatch)
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -133,15 +127,11 @@ async def authed_client(configured_auth, monkeypatch):
     monkeypatch.setattr(main_mod, "_check_watchlist_health", lambda: None)
 
     from app.main import app
+    from tests.multiuser_support import async_register
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        login = await client.post(
-            "/api/auth/login",
-            json={"password": configured_auth},
-            headers={"Origin": "http://testserver"},
-        )
-        assert login.status_code == 200, login.text
+        client.account = await async_register(client)
         yield client
 
 
@@ -343,7 +333,11 @@ async def test_concurrent_capital_reservation(authed_client, monkeypatch):
     rejected = [r for r in responses if r.status_code == 400]
 
     async with AsyncSessionLocal() as s:
-        portfolio = (await s.execute(select(Portfolio).where(Portfolio.id == 1))).scalar_one()
+        portfolio = (
+            await s.execute(
+                select(Portfolio).where(Portfolio.user_id == authed_client.account["id"])
+            )
+        ).scalar_one()
         assert portfolio.available_capital >= 0
         pos_count = (await s.execute(select(func.count()).select_from(__import__("app.models.position", fromlist=["Position"]).Position))).scalar()
         # Account for any pre-existing positions rather than assuming an empty DB.
@@ -365,10 +359,11 @@ async def test_failed_entry_leaves_state(authed_client, monkeypatch):
 
     monkeypatch.setattr(portfolio_api, "validate_entry_quote", fake_validate)
 
-    # zero capital
+    # zero this account's capital
+    from app.services.paper_trading import get_or_create_portfolio
     async with AsyncSessionLocal() as s:
-        from sqlalchemy import update
-        await s.execute(update(Portfolio).where(Portfolio.id == 1).values(available_capital=0.0))
+        portfolio = await get_or_create_portfolio(s, authed_client.account["id"])
+        portfolio.available_capital = 0.0
         await s.commit()
 
     sig_id = await _make_signal("NOCAP.NS", "BUY")
@@ -387,7 +382,11 @@ async def test_failed_entry_leaves_state(authed_client, monkeypatch):
     assert r.status_code == 400
 
     async with AsyncSessionLocal() as s:
-        portfolio = (await s.execute(select(Portfolio).where(Portfolio.id == 1))).scalar_one()
+        portfolio = (
+            await s.execute(
+                select(Portfolio).where(Portfolio.user_id == authed_client.account["id"])
+            )
+        ).scalar_one()
         assert portfolio.available_capital == before_capital
         pos_count = (await s.execute(select(func.count()).select_from(Position))).scalar()
         assert pos_count == before_positions

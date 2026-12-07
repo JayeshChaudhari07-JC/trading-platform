@@ -1,4 +1,9 @@
-"""Paper trading against the single shared portfolio."""
+"""Paper trading against per-account portfolios.
+
+Every mutation is scoped to an owner. ``user_id=None`` only ever refers to the
+pre-multi-user legacy portfolio (id=1) and its legacy positions; it is never
+used to serve a newly registered account.
+"""
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,15 +26,24 @@ from app.services.indicators import chart_result_to_df
 
 IST = pytz.timezone("Asia/Kolkata")
 
-PORTFOLIO_ID = 1  # single-tenant app — always this row
+PORTFOLIO_ID = 1  # legacy pre-multi-user row; never assigned to a new account
 
 
-async def get_or_create_portfolio(db: AsyncSession) -> Portfolio:
-    result = await db.execute(select(Portfolio).where(Portfolio.id == PORTFOLIO_ID))
+async def get_or_create_portfolio(db: AsyncSession, user_id: int | None = None) -> Portfolio:
+    """Return the portfolio owned by ``user_id``.
+
+    ``user_id=None`` selects the preserved legacy row (id=1). A user's own
+    portfolio is created lazily if registration did not already create one.
+    """
+    if user_id is None:
+        result = await db.execute(select(Portfolio).where(Portfolio.id == PORTFOLIO_ID))
+    else:
+        result = await db.execute(select(Portfolio).where(Portfolio.user_id == user_id))
     portfolio = result.scalar_one_or_none()
     if portfolio is None:
         portfolio = Portfolio(
-            id=PORTFOLIO_ID,
+            id=PORTFOLIO_ID if user_id is None else None,
+            user_id=user_id,
             virtual_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
             available_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
         )
@@ -202,7 +216,7 @@ async def resolve_market_exit_price(symbol: str) -> dict:
     }
 
 
-async def open_candidate_position(db: AsyncSession, candidate: dict) -> Position | None:
+async def open_candidate_position(db: AsyncSession, candidate: dict, user_id: int) -> Position | None:
     """
     For DEVELOPING-tier cards, which aren't auto-persisted by the scanner
     (see services/scanner.py). Persists the candidate as a SignalHistory
@@ -233,7 +247,7 @@ async def open_candidate_position(db: AsyncSession, candidate: dict) -> Position
     await db.flush()  # assigns record.id without a full commit yet
 
     try:
-        position = await open_position(db, record, commit=False)
+        position = await open_position(db, record, user_id, commit=False)
     except HTTPException:
         await db.rollback()
         raise
@@ -246,12 +260,17 @@ async def open_candidate_position(db: AsyncSession, candidate: dict) -> Position
     return position
 
 
-async def open_position(db: AsyncSession, signal: SignalHistory, commit: bool = True) -> Position | None:
+async def open_position(
+    db: AsyncSession,
+    signal: SignalHistory,
+    user_id: int,
+    commit: bool = True,
+) -> Position | None:
     direction = (signal.signal_type or "BUY").upper()
     if not validate_trade_levels(direction, signal.entry_price, signal.stop_loss, signal.target):
         return None
 
-    portfolio = await get_or_create_portfolio(db)
+    portfolio = await get_or_create_portfolio(db, user_id)
     qty = risk_based_quantity(portfolio.available_capital, signal.entry_price, signal.stop_loss)
     if qty <= 0:
         return None
@@ -260,7 +279,9 @@ async def open_position(db: AsyncSession, signal: SignalHistory, commit: bool = 
 
     existing = await db.execute(
         select(Position).where(
-            Position.symbol == signal.symbol, Position.status == "OPEN"
+            Position.user_id == user_id,
+            Position.symbol == signal.symbol,
+            Position.status == "OPEN",
         )
     )
     if existing.scalar_one_or_none() is not None:
@@ -269,7 +290,7 @@ async def open_position(db: AsyncSession, signal: SignalHistory, commit: bool = 
 
     result = await db.execute(
         update(Portfolio)
-        .where(Portfolio.id == PORTFOLIO_ID, Portfolio.available_capital >= cost)
+        .where(Portfolio.id == portfolio.id, Portfolio.available_capital >= cost)
         .values(available_capital=Portfolio.available_capital - cost)
     )
     if result.rowcount == 0:
@@ -280,6 +301,7 @@ async def open_position(db: AsyncSession, signal: SignalHistory, commit: bool = 
         return None
 
     position = Position(
+        user_id=user_id,
         signal_id=signal.id,
         symbol=signal.symbol,
         entry_price=signal.entry_price,
@@ -320,7 +342,7 @@ async def close_position(
     position.exit_price_fetched_at = price_fetched_at
     position.exit_slippage_bps = slippage_bps
 
-    portfolio = await get_or_create_portfolio(db)
+    portfolio = await get_or_create_portfolio(db, position.user_id)
     portfolio.available_capital += (position.quantity * exit_price)
     portfolio.total_realized_pnl += pnl
     portfolio.total_trades += 1
@@ -370,9 +392,13 @@ async def _close_position_atomic(db: AsyncSession, position: Position,
     if result.rowcount == 0:
         return False  # another scan already closed this position
 
+    if position.user_id is None:
+        owner_clause = Portfolio.id == PORTFOLIO_ID
+    else:
+        owner_clause = Portfolio.user_id == position.user_id
     await db.execute(
         update(Portfolio)
-        .where(Portfolio.id == PORTFOLIO_ID)
+        .where(owner_clause)
         .values(
             available_capital=Portfolio.available_capital + proceeds,
             total_realized_pnl=Portfolio.total_realized_pnl + pnl,

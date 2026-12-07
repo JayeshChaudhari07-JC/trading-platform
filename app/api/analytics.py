@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user
+from app.core.auth import AuthUser
 from app.db.session import get_db
 from app.models.position import Position
 from app.schemas.analytics import PerformanceResponse
@@ -10,14 +12,19 @@ router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 
 @router.get("/performance", response_model=PerformanceResponse)
-async def get_performance(db: AsyncSession = Depends(get_db)):
+async def get_performance(
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
     """Aggregate performance metrics from closed paper trades.
 
     All values are derived from stored realized P&L. No synthetic or
     projected data is returned.
     """
     result = await db.execute(
-        select(Position).where(Position.status != "OPEN").order_by(Position.closed_at, Position.id)
+        select(Position)
+        .where(Position.status != "OPEN", Position.user_id == user.id)
+        .order_by(Position.closed_at, Position.id)
     )
     closed = result.scalars().all()
 

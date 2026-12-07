@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 # once, regardless of which one a given test actually uses.
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401,E402
 from app.models import scan_snapshot, scan_attempt_status, scan_coordinator  # noqa: F401,E402
+from app.models import user  # noqa: F401,E402
 
 
 def _use_external_db() -> bool:

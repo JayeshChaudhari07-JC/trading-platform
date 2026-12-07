@@ -7,6 +7,21 @@
  */
 export const API_BASE = "/api";
 
+function readCookie(name) {
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(";")) {
+    const value = part.trim();
+    if (value.startsWith(prefix)) return decodeURIComponent(value.slice(prefix.length));
+  }
+  return null;
+}
+
+/* Double-submit CSRF token: the signed cookie is readable by same-origin JS
+   and must be echoed on every state-changing request. */
+function csrfToken() {
+  return readCookie("csrf_token");
+}
+
 export class ApiError extends Error {
   constructor(message, { status = 0, kind = "network" } = {}) {
     super(message);
@@ -22,7 +37,11 @@ async function request(path, { method = "GET", body, timeout = 12000, signal } =
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: {
+        Accept: "application/json",
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(method !== "GET" && csrfToken() ? { "X-CSRF-Token": csrfToken() } : {}),
+      },
       credentials: "same-origin",
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
@@ -51,9 +70,18 @@ async function request(path, { method = "GET", body, timeout = 12000, signal } =
 }
 
 export const api = {
-  /* --- authentication (existing endpoints) --- */
-  login: (password) => request("/auth/login", { method: "POST", body: { password } }),
+  /* --- authentication --- */
+  login: (email, password) => request("/auth/login", { method: "POST", body: { email, password } }),
+  register: (email, password) => request("/auth/register", { method: "POST", body: { email, password } }),
   logout: () => request("/auth/logout", { method: "POST" }),
+  me: () => request("/auth/me"),
+  forgotPassword: (email) => request("/auth/forgot-password", { method: "POST", body: { email } }),
+  resetPassword: (token, newPassword) =>
+    request("/auth/reset-password", { method: "POST", body: { token, new_password: newPassword } }),
+
+  /* --- administration (admin role only) --- */
+  adminUsers: (limit = 100, offset = 0) => request(`/admin/users?limit=${limit}&offset=${offset}`),
+  adminUpdateUser: (id, payload) => request(`/admin/users/${id}`, { method: "PATCH", body: payload }),
 
   /* --- signals (existing endpoints) --- */
   signals: () => request("/signals/"),
@@ -109,8 +137,5 @@ export const api = {
 
 /* Documented-but-missing endpoints, surfaced in the UI instead of faked. */
 export const UNAVAILABLE_ENDPOINTS = [
-  { path: "GET /api/auth/me", why: "No session-identity endpoint; dashboard confirms the session by calling a protected endpoint." },
-  { path: "POST /api/auth/register", why: "Single-password auth only — no user table, no per-user portfolio." },
-  { path: "POST /api/auth/forgot-password", why: "No email delivery, token store or reset flow exists." },
   { path: "GET /api/notifications", why: "Notification delivery (email/push) not implemented; in-app alerts available via /api/alerts." },
 ];

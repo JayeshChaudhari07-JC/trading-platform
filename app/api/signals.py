@@ -19,12 +19,11 @@ from app.services.scanner import (
 from app.core.websocket_manager import manager as ws_manager
 from app.config import settings
 from app.core.auth import (
-    AuthConfigurationError,
     SESSION_COOKIE_NAME,
     is_same_origin,
-    is_valid_session_token,
-    validate_auth_configuration,
 )
+from app.db.session import AsyncSessionLocal
+from app.services.accounts import resolve_session
 
 router = APIRouter(prefix="/api/signals", tags=["signals"])
 
@@ -137,23 +136,21 @@ async def get_diagnostics():
 
 @router.websocket("/ws")
 async def signals_websocket(websocket: WebSocket):
-    try:
-        validate_auth_configuration(
-            settings.AUTH_PASSWORD_HASH,
-            settings.AUTH_SESSION_SECRET,
-        )
-    except AuthConfigurationError:
-        await websocket.close(code=1011)
-        return
+    """Live signal stream, restricted to the caller's own authenticated session.
 
-    assert settings.AUTH_SESSION_SECRET is not None
-    if not is_same_origin(
+    The bearer token is resolved against the session table, so a revoked or
+    expired session cannot keep an open socket alive across a logout.
+    """
+    if not settings.AUTH_SESSION_SECRET or not is_same_origin(
         websocket.headers.get("origin"),
         websocket.headers.get("host"),
-    ) or not is_valid_session_token(
-        websocket.cookies.get(SESSION_COOKIE_NAME),
-        settings.AUTH_SESSION_SECRET,
     ):
+        await websocket.close(code=1008)
+        return
+
+    async with AsyncSessionLocal() as session:
+        user = await resolve_session(session, websocket.cookies.get(SESSION_COOKIE_NAME))
+    if user is None:
         await websocket.close(code=1008)
         return
 

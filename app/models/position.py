@@ -5,10 +5,17 @@ from app.db.base import Base
 
 
 class Position(Base):
-    """A single paper-trading position against the one shared portfolio."""
+    """A paper-trading position owned by exactly one account.
+
+    ``user_id`` is NULL only for positions created before multi-user support;
+    those are legacy rows and are never served to a normal user.
+    """
     __tablename__ = "positions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     signal_id: Mapped[int | None] = mapped_column(ForeignKey("signal_history.id"), nullable=True)
 
     symbol: Mapped[str] = mapped_column(String(20), index=True, nullable=False)

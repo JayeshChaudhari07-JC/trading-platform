@@ -16,29 +16,19 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 @pytest.fixture
 def configured_auth(monkeypatch):
-    from app.config import settings
-    from app.core.auth import clear_login_failures, hash_password
+    from tests.multiuser_support import configure_auth
 
-    password = secrets.token_urlsafe(24)
-    monkeypatch.setattr(settings, "AUTH_PASSWORD_HASH", hash_password(password))
-    monkeypatch.setattr(settings, "AUTH_SESSION_SECRET", secrets.token_urlsafe(48))
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    clear_login_failures("testclient")
-    return password
+    return configure_auth(monkeypatch)
 
 
 @pytest.fixture
 def authed_client(configured_auth):
     from app.main import app
     from fastapi.testclient import TestClient
+    from tests.multiuser_support import sync_register
 
     client = TestClient(app, follow_redirects=False)
-    login = client.post(
-        "/api/auth/login",
-        json={"password": configured_auth},
-        headers={"Origin": "http://testserver"},
-    )
-    assert login.status_code == 200
+    client.account = sync_register(client)
     return client
 
 

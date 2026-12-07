@@ -21,15 +21,9 @@ IST = pytz.timezone("Asia/Kolkata")
 
 @pytest.fixture
 def configured_auth(monkeypatch):
-    from app.config import settings
-    from app.core.auth import clear_login_failures, hash_password
+    from tests.multiuser_support import configure_auth
 
-    password = secrets.token_urlsafe(24)
-    monkeypatch.setattr(settings, "AUTH_PASSWORD_HASH", hash_password(password))
-    monkeypatch.setattr(settings, "AUTH_SESSION_SECRET", secrets.token_urlsafe(48))
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    clear_login_failures("testclient")
-    return password
+    return configure_auth(monkeypatch)
 
 
 import pytest_asyncio
@@ -38,14 +32,10 @@ from httpx import AsyncClient, ASGITransport
 @pytest_asyncio.fixture
 async def authed_client(configured_auth):
     from app.main import app
+    from tests.multiuser_support import async_register
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=False) as client:
-        login = await client.post(
-            "/api/auth/login",
-            json={"password": configured_auth},
-            headers={"Origin": "http://testserver"},
-        )
-        assert login.status_code == 200
+        client.account = await async_register(client)
         yield client
 
 
@@ -302,7 +292,7 @@ async def test_portfolio_valuation_missing_price(db_session, authed_client, monk
 
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
-    db_session.add(Position(symbol="MISSING.NS", entry_price=100.0, quantity=10,
+    db_session.add(Position(user_id=authed_client.account["id"], symbol="MISSING.NS", entry_price=100.0, quantity=10,
                            stop_loss=95.0, target=110.0, status="OPEN", opened_at=now))
     await db_session.commit()
 
@@ -335,7 +325,7 @@ async def test_analytics_edge_cases(db_session, authed_client):
     assert body["max_drawdown_amount"] is None
 
     now = datetime.utcnow()
-    db_session.add(Position(symbol="WIN.NS", entry_price=100.0, quantity=10, stop_loss=95.0,
+    db_session.add(Position(user_id=authed_client.account["id"], symbol="WIN.NS", entry_price=100.0, quantity=10, stop_loss=95.0,
                            target=110.0, status="TARGET_HIT", exit_price=110.0,
                            realized_pnl=100.0, opened_at=now, closed_at=now))
     await db_session.commit()
@@ -362,7 +352,7 @@ async def test_close_at_market_alias_ignores_client_exit_price(db_session, authe
 
     await get_or_create_portfolio(db_session)
     now = datetime.utcnow()
-    position = Position(symbol="TEST.NS", entry_price=100.0, quantity=10, stop_loss=95.0,
+    position = Position(user_id=authed_client.account["id"], symbol="TEST.NS", entry_price=100.0, quantity=10, stop_loss=95.0,
                         target=110.0, status="OPEN", opened_at=now)
     db_session.add(position)
     await db_session.commit()
