@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+from datetime import datetime
 import hmac
 import re
 import secrets
@@ -64,6 +65,7 @@ class AuthUser:
     email: str
     role: str
     is_active: bool
+    created_at: datetime | None = None
 
 
 # --------------------------------------------------------------------------- #

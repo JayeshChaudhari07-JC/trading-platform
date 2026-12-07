@@ -81,52 +81,69 @@ function modulePage({ title, kicker, summary, status = "planned", requires = [],
 
 /* ==================== PROFILE ==================== */
 export function ProfilePage() {
-  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Profile", description: "What the platform actually knows about the current session.", actions: [badge("Single-user build", "warn")] }),
-    el("div", { class: "dash-grid" },
-      el("div", { class: "dash-col" },
-        card({
-          title: "Session",
-          body: el("div", { class: "stack", style: { gap: "16px" } },
-            el("div", { class: "row", style: { gap: "14px", alignItems: "center" } },
-              el("span", { class: "avatar", style: { width: "46px", height: "46px", fontSize: "15px" } }, "JT"),
-              el("div", {},
-                el("div", { class: "strong" }, "Trading desk"),
-                el("div", { class: "small dim" }, SESSION.authenticated ? "Authenticated session" : "Preview mode — not signed in"),
+  const loadPage = pageLoader();
+  const body = el("div");
+
+  (async () => {
+    const res = await loadPage(() => api.me(), () => null);
+    if (res.source === "auth") { body.replaceChildren(authState()); return; }
+    if (res.source === "error") { body.replaceChildren(errorState(res.error, { retry: () => location.reload() })); return; }
+    const u = res.data?.user || {};
+    const email = u.email || "—";
+    const initials = email.slice(0, 2).toUpperCase();
+    body.replaceChildren(
+      el("div", { class: "dash-grid" },
+        el("div", { class: "dash-col" },
+          card({
+            title: "Account",
+            body: el("div", { class: "stack", style: { gap: "16px" } },
+              el("div", { class: "row", style: { gap: "14px", alignItems: "center" } },
+                el("span", { class: "avatar", style: { width: "46px", height: "46px", fontSize: "15px" } }, initials),
+                el("div", {},
+                  el("div", { class: "strong" }, email),
+                  el("div", { class: "small dim" }, `${u.role || "user"} account · ${u.is_active ? "active" : "disabled"}`),
+                ),
               ),
+              el("div", { class: "divider" }),
+              kv([
+                ["User ID", u.id != null ? String(u.id) : EM_DASH],
+                ["Email", email],
+                ["Role", u.role || "user"],
+                ["Status", u.is_active ? "Active" : "Disabled"],
+                ["Created", u.created_at ? dateTime(u.created_at) : EM_DASH],
+                ["Session TTL", "8 hours"],
+                ["Session storage", "Signed HttpOnly cookie"],
+              ]),
             ),
-            el("div", { class: "divider" }),
-            kv([
-              ["Account type", "Shared deployment password"],
-              ["User identifier", "None stored"],
-              ["Email", "Not collected"],
-              ["Portfolio scope", "Single row (id = 1)"],
-              ["Session TTL", "8 hours"],
-              ["Session storage", "Signed HttpOnly cookie"],
+          }),
+        ),
+        el("div", { class: "dash-col" },
+          card({
+            title: "Security posture",
+            body: kv([
+              ["Password storage", "scrypt verifier in DB"],
+              ["Origin checks", "On all write requests"],
+              ["Rate limiting", "Per-IP on sign-in"],
+              ["Cookie flags", "HttpOnly · Secure (prod) · SameSite=Strict"],
+              ["CSRF", "Double-submit token"],
             ]),
-            notice(el("span", {}, el("b", {}, "There is no user profile in the database. "), "The platform can confirm a session is valid, but cannot identify a person, change a display name, or attach a portfolio to an individual."), "warn"),
-          ),
-        }),
+          }),
+          card({
+            title: "Quick links",
+            body: el("div", { class: "stack", style: { gap: "8px" } },
+              el("a", { class: "btn btn--sm", href: "/app/settings" }, "Account settings"),
+              el("a", { class: "btn btn--sm", href: "/app/portfolio" }, "Portfolio"),
+              el("a", { class: "btn btn--sm", href: "/app/watchlist" }, "Watchlist"),
+            ),
+          }),
+        ),
       ),
-      el("div", { class: "dash-col" },
-        card({
-          title: "When accounts exist",
-          body: el("div", { class: "stack", style: { gap: "10px" } },
-            ...["Display name and avatar", "Verified email with change flow", "Per-user portfolio and history", "Two-factor authentication", "Session and device management", "Data export and account deletion"].map((t) =>
-              el("div", { class: "row", style: { gap: "8px" } }, icon("minus", 14), el("span", { class: "small muted" }, t))),
-          ),
-        }),
-        card({
-          title: "Security posture",
-          body: kv([
-            ["Password storage", "scrypt verifier in secrets"],
-            ["Origin checks", "On all write requests"],
-            ["Rate limiting", "Per-IP on sign-in"],
-            ["Cookie flags", "HttpOnly · Secure · SameSite=Strict"],
-          ]),
-        }),
-      ),
-    ),
+    );
+  })();
+
+  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
+    pageHead({ title: "Profile", description: "Your account and session details." }),
+    body,
   );
 }
 

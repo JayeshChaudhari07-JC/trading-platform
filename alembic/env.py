@@ -18,7 +18,9 @@ from app.models import signal, portfolio, position, price_cache, backtest, shado
 from app.models import user  # noqa: F401
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# ConfigParser treats '%' as interpolation; escape it so percent-encoded
+# credentials or unix-socket paths in DATABASE_URL stay literal.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

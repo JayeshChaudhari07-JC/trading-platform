@@ -60,22 +60,23 @@ export function TermsPage() {
 export function PrivacyPage() {
   return legalPage({
     title: "Privacy Policy",
-    updated: "4 December 2026",
+    updated: "7 December 2026",
     intro: "What the platform stores, why, and what it does not collect.",
     sections: [
-      ["1. Summary", "The current backend is a single-user research tool. It stores trading state (portfolio, positions, signals, ledger entries) and a session cookie. It does not maintain user profiles, does not send marketing email, and does not include third-party analytics or advertising scripts."],
+      ["1. Summary", "The backend is a multi-user research tool. Accounts are identified by email address and each account owns its own portfolio, watchlist, alerts and preferences. It stores trading state (portfolio, positions, signals, ledger entries), account records and a session cookie. It does not send marketing email and does not include third-party analytics or advertising scripts."],
       ["2. What is stored", el("ul", {},
         el("li", {}, "Paper-trading state: virtual capital, open and closed positions, realised P&L."),
         el("li", {}, "Signal history: symbol, prices, rules passed, tier, timestamp and outcome fields."),
         el("li", {}, "Replay shadow ledger: what the scanner recorded and how each simulated trade resolved."),
         el("li", {}, "Backtest runs: parameters, simulated trades and aggregate results."),
+        el("li", {}, "Account data: email address, a scrypt password verifier (never the password itself), role, active status and notification preferences."),
       )],
-      ["3. What is not stored", "There is no user account table, no email address, no phone number, no KYC document, no bank or broker credential, and no payment instrument. The platform never asks for a broker password."],
+      ["3. What is not stored", "There is no phone number, no KYC document, no bank or broker credential, and no payment instrument. The platform never asks for a broker password."],
       ["4. Cookies", "One HttpOnly session cookie is set after a successful sign-in. It is a signed token with an expiry, marked Secure outside local development and SameSite=Strict. It carries no personal data beyond a session validity marker."],
       ["5. Logs", "The hosting platform may retain standard request logs, including IP address and user agent, for operational and security purposes. Application-level error messages are written to the service log and do not contain credentials."],
       ["6. Third-party data", "Market data is requested from a public market-data endpoint. Those requests originate from the server, not from your browser, and include only the symbols being scanned."],
-      ["7. Retention", "Trading and signal records are retained for as long as the research dataset is useful. Because there is no per-user identity today, there is no per-user record to delete. When multi-user accounts are introduced, a deletion process must be implemented before launch."],
-      ["8. Your rights", "Under applicable Indian data-protection law, individuals may have rights of access, correction and erasure. Those rights cannot be exercised against the current build because it does not identify individual users. This must be revisited before any commercial launch."],
+      ["7. Retention", "Trading, signal and account records are retained for as long as the account exists or the research dataset is useful. Account deletion is not self-service in this build; it is handled by the operator on request."],
+      ["8. Your rights", "Under applicable Indian data-protection law, individuals may have rights of access, correction and erasure. Because accounts are identified by email, these can be exercised by contacting the operator. A published support address and registered entity are still required before commercial launch."],
       ["9. Changes", "This policy will be revised when accounts, payments, broker linking or analytics are introduced."],
     ],
   });

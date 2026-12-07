@@ -269,7 +269,7 @@ export function PortfolioPage() {
   })();
 
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Portfolio", description: "Capital, utilisation and realised outcomes for the single paper account.", actions: [el("a", { class: "btn btn--sm", href: "/app/positions" }, icon("briefcase"), "Positions")] }),
+    pageHead({ title: "Portfolio", description: "Capital, utilisation and realised outcomes for your paper account.", actions: [el("a", { class: "btn btn--sm", href: "/app/positions" }, icon("briefcase"), "Positions")] }),
     statsRow,
     body,
   );

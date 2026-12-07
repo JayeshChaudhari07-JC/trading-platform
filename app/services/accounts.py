@@ -169,7 +169,13 @@ async def resolve_session(db: AsyncSession, raw_token: str | None) -> AuthUser |
     if row is None:
         return None
     _session, user = row
-    return AuthUser(id=user.id, email=user.email, role=user.role, is_active=user.is_active)
+    return AuthUser(
+        id=user.id,
+        email=user.email,
+        role=user.role,
+        is_active=user.is_active,
+        created_at=user.created_at,
+    )
 
 
 async def revoke_session(db: AsyncSession, raw_token: str | None) -> None:

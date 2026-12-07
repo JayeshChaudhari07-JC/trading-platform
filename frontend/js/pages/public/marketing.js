@@ -68,9 +68,9 @@ export function FeaturesPage() {
           rows: [
             ["Signal engine & tiers", "Available", "success", "Institutional and developing tiers computed every scan."],
             ["Diagnostics", "Available", "success", "Per-rule detail for all scanned symbols."],
-            ["Paper portfolio", "Available", "success", "Single shared portfolio row — not per user."],
+            ["Paper portfolio", "Available", "success", "Separate paper portfolio per account."],
             ["Backtesting", "Available", "success", "Requires the price cache to be populated first."],
-            ["Per-user accounts", "Not built", "warn", "Authentication is one shared password."],
+            ["Per-user accounts", "Available", "success", "Email + password sign-in with per-user portfolio, watchlist and alerts."],
             ["Live broker execution", "Not built", "warn", "No broker API integration exists."],
             ["Payments, wallet, payouts", "Not built", "warn", "No payment provider or ledger of real money."],
             ["Tick / depth data", "Not available", "danger", "Current source provides OHLCV candles only."],
@@ -499,11 +499,11 @@ const FAQS = [
   ["Why do I see developing signals?", "Four or five of six rules passed. They are shown for visibility but labelled as developing, and are only persisted when you choose to open a paper position from one."],
   ["Where does the market data come from?", "An unofficial public chart endpoint providing OHLCV candles. It is adequate for research and paper trading, not for commercial redistribution."],
   ["Why are footprint, delta and CVD unavailable?", "They require per-price aggressor volume. Candle data cannot produce that, and estimating it would misrepresent the metric."],
-  ["Can I have my own account and portfolio?", "Not yet. Authentication is a single shared password and the portfolio is one database row. Multi-user accounts are a planned module, not a current feature."],
+  ["Can I have my own account and portfolio?", "Yes. Each account signs in with its own email and password and owns a separate portfolio, positions, trade history, watchlist and alerts."],
   ["How are positions closed?", "By target, stop loss, end-of-day square-off at 15:15 IST, or a manual close from the dashboard. Stops are checked before targets on the same candle."],
   ["Do backtests include costs and slippage?", "No. The current engine simulates entry and exit at candle prices without brokerage, taxes or slippage, so results are optimistic relative to live trading."],
   ["Is short selling supported?", "No. The engine is long-only and produces BUY or no-trade signals."],
-  ["Is my data private?", "The service stores no per-user identity today; it keeps the single paper portfolio, signal history and ledger. See the privacy policy for detail."],
+  ["Is my data private?", "Your portfolio, watchlist and alerts are scoped to your account and are not visible to other users. The operator can read the database, so this is not end-to-end encryption. See the privacy policy for detail."],
 ];
 
 export function FaqPage() {

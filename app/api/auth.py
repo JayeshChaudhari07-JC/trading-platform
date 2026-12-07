@@ -224,6 +224,7 @@ async def me(request: Request, db: AsyncSession = Depends(get_db)):
             "email": user.email,
             "role": user.role,
             "is_active": user.is_active,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
         },
     }
     response = _no_store(payload)
