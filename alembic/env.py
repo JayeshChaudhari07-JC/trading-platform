@@ -16,6 +16,7 @@ from app.db.base import Base
 # compares it against the live database schema.
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401
 from app.models import user  # noqa: F401
+from app.models import modules  # noqa: F401
 
 config = context.config
 # ConfigParser treats '%' as interpolation; escape it so percent-encoded

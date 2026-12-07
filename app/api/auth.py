@@ -155,9 +155,15 @@ async def register(request: Request, db: AsyncSession = Depends(get_db)):
     if strength_error:
         return _no_store({"detail": strength_error}, 400)
 
+    referral_code = payload.get("referral_code") if payload else None
+    if referral_code is not None and not isinstance(referral_code, str):
+        referral_code = None
+    if isinstance(referral_code, str):
+        referral_code = referral_code.strip()[:24]
+
     register_limiter.hit(client_key)
     try:
-        user = await register_user(db, normalized, password)
+        user = await register_user(db, normalized, password, referral_code)
     except AccountError as exc:
         return _no_store({"detail": exc.message}, exc.status_code)
     except ValueError as exc:  # password policy raised outside validation

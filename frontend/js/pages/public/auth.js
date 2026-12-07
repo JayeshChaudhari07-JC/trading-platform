@@ -108,11 +108,12 @@ export function RegisterPage() {
       const email = form.querySelector("#email").value.trim();
       const password = form.querySelector("#password").value;
       const confirm = form.querySelector("#confirm").value;
+      const referral = form.querySelector("#referral").value.trim();
       if (password !== confirm) { errorSlot.append(errorBox("The two passwords do not match.")); return; }
       submit.disabled = true;
       submit.replaceChildren("Creating account…");
       try {
-        const result = await api.register(email, password);
+        const result = await api.register(email, password, referral || null);
         SESSION.authenticated = true;
         SESSION.user = result.user;
         navigate("/app");
@@ -126,6 +127,7 @@ export function RegisterPage() {
     field({ id: "email", label: "Email", type: "email", placeholder: "you@example.com", autocomplete: "username" }),
     field({ id: "password", label: "Password", type: "password", placeholder: "At least 12 characters", autocomplete: "new-password", hint: "Minimum 12 characters. Stored only as a salted scrypt verifier." }),
     field({ id: "confirm", label: "Confirm password", type: "password", placeholder: "Repeat your password", autocomplete: "new-password" }),
+    field({ id: "referral", label: "Referral code (optional)", placeholder: "e.g. AB12CD34", autocomplete: "off", required: false, hint: "Only applied at signup, once per account. Rewards are reviewed before release." }),
     errorSlot,
     submit,
   );
@@ -198,6 +200,7 @@ export function ResetPasswordPage() {
       errorSlot.replaceChildren();
       const password = form.querySelector("#password").value;
       const confirm = form.querySelector("#confirm").value;
+      const referral = form.querySelector("#referral").value.trim();
       if (password !== confirm) { errorSlot.append(errorBox("The two passwords do not match.")); return; }
       submit.disabled = true;
       submit.replaceChildren("Updating…");

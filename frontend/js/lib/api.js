@@ -72,7 +72,8 @@ async function request(path, { method = "GET", body, timeout = 12000, signal } =
 export const api = {
   /* --- authentication --- */
   login: (email, password) => request("/auth/login", { method: "POST", body: { email, password } }),
-  register: (email, password) => request("/auth/register", { method: "POST", body: { email, password } }),
+  register: (email, password, referralCode = null) =>
+    request("/auth/register", { method: "POST", body: { email, password, referral_code: referralCode || null } }),
   logout: () => request("/auth/logout", { method: "POST" }),
   me: () => request("/auth/me"),
   forgotPassword: (email) => request("/auth/forgot-password", { method: "POST", body: { email } }),
@@ -85,8 +86,75 @@ export const api = {
     request("/auth/preferences", { method: "PATCH", body: { preferences } }),
 
   /* --- administration (admin role only) --- */
-  adminUsers: (limit = 100, offset = 0) => request(`/admin/users?limit=${limit}&offset=${offset}`),
+  adminUsers: (limit = 100, offset = 0, search = "") => request(
+    `/admin/users?limit=${limit}&offset=${offset}${search ? `&search=${encodeURIComponent(search)}` : ""}`
+  ),
   adminUpdateUser: (id, payload) => request(`/admin/users/${id}`, { method: "PATCH", body: payload }),
+
+  /* --- broker linking --- */
+  brokerCatalog: () => request("/brokers/catalog"),
+  brokerLinks: () => request("/brokers/links"),
+  brokerStartLink: (brokerId) => request("/brokers/link/start", { method: "POST", body: { broker_id: brokerId } }),
+  brokerLinkApiKey: (brokerId, apiKey, apiSecret) =>
+    request("/brokers/link/api-key", { method: "POST", body: { broker_id: brokerId, api_key: apiKey, api_secret: apiSecret } }),
+  brokerUnlink: (linkId) => request(`/brokers/${linkId}/link`, { method: "DELETE" }),
+  brokerHealth: (linkId) => request(`/brokers/${linkId}/health`, { method: "POST" }),
+  brokerTrades: () => request("/brokers/trades"),
+
+  /* --- cashback, wallet, withdrawals --- */
+  cashback: () => request("/cashback"),
+  wallet: () => request("/wallet"),
+  withdrawals: () => request("/withdrawals"),
+  createWithdrawal: (amountPaise, bankAccountId, idempotencyKey) =>
+    request("/withdrawals", { method: "POST", body: { amount_paise: amountPaise, bank_account_id: bankAccountId, idempotency_key: idempotencyKey } }),
+  cancelWithdrawal: (id) => request(`/withdrawals/${id}/cancel`, { method: "POST" }),
+  bankAccounts: () => request("/bank-accounts"),
+  addBankAccount: (holderName, accountLast4, ifsc) =>
+    request("/bank-accounts", { method: "POST", body: { holder_name: holderName, account_last4: accountLast4, ifsc } }),
+
+  /* --- referrals and partners --- */
+  referrals: () => request("/referrals"),
+  partner: () => request("/partner"),
+  applyPartner: (displayName) => request("/partner/apply", { method: "POST", body: { display_name: displayName || null } }),
+
+  /* --- notifications --- */
+  notifications: (unreadOnly = false) => request(`/notifications?unread_only=${unreadOnly ? "true" : "false"}`),
+  notificationsUnread: () => request("/notifications/unread-count"),
+  notificationRead: (id) => request(`/notifications/${id}/read`, { method: "POST" }),
+  notificationsReadAll: () => request("/notifications/read-all", { method: "POST" }),
+
+  /* --- admin: platform modules --- */
+  adminOverview: () => request("/admin/overview"),
+  adminBrokers: () => request("/admin/brokers"),
+  adminUpdateBroker: (id, payload) => request(`/admin/brokers/${id}`, { method: "PATCH", body: payload }),
+  adminCashback: (status = "") => request(`/admin/cashback${status ? `?status=${status}` : ""}`),
+  adminCashbackReview: (id, decision, note = null) =>
+    request(`/admin/cashback/${id}/review`, { method: "POST", body: { decision, note } }),
+  adminCashbackCredit: (id) => request(`/admin/cashback/${id}/credit`, { method: "POST" }),
+  adminWithdrawals: (status = "") => request(`/admin/withdrawals${status ? `?status=${status}` : ""}`),
+  adminWithdrawalDecide: (id, decision, note = null) =>
+    request(`/admin/withdrawals/${id}/decide`, { method: "POST", body: { decision, note } }),
+  adminWithdrawalPaid: (id, providerRef) =>
+    request(`/admin/withdrawals/${id}/paid`, { method: "POST", body: { provider_ref: providerRef } }),
+  adminBankAccounts: () => request("/admin/bank-accounts"),
+  adminVerifyBank: (id, verified, note = null) =>
+    request(`/admin/bank-accounts/${id}/verify`, { method: "POST", body: { verified, note } }),
+  adminReferrals: (status = "") => request(`/admin/referrals${status ? `?status=${status}` : ""}`),
+  adminReviewReferral: (id, decision, note = null) =>
+    request(`/admin/referrals/${id}/review`, { method: "POST", body: { decision, note } }),
+  adminPartners: () => request("/admin/partners"),
+  adminReviewPartner: (id, decision, commissionRateBps = null) =>
+    request(`/admin/partners/${id}/review`, { method: "POST", body: { decision, commission_rate_bps: commissionRateBps } }),
+  adminPartnerCommissions: (status = "") => request(`/admin/partner-commissions${status ? `?status=${status}` : ""}`),
+  adminReviewCommission: (id, decision, note = null) =>
+    request(`/admin/partner-commissions/${id}/review`, { method: "POST", body: { decision, note } }),
+  adminAudit: (limit = 100, action = "") => request(`/admin/audit?limit=${limit}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
+  adminConfig: () => request("/admin/config"),
+  adminUpdateConfig: (key, value) => request("/admin/config", { method: "PATCH", body: { key, value } }),
+  adminReconciliation: () => request("/admin/reconciliation"),
+  adminImportStatement: (payload) => request("/admin/reconciliation", { method: "POST", body: payload }),
+  adminReconciliationDetail: (id) => request(`/admin/reconciliation/${id}`),
+  adminCloseReconciliation: (id) => request(`/admin/reconciliation/${id}/close`, { method: "POST" }),
 
   /* --- signals (existing endpoints) --- */
   signals: () => request("/signals/"),
@@ -145,5 +213,6 @@ export const api = {
 
 /* Documented-but-missing endpoints, surfaced in the UI instead of faked. */
 export const UNAVAILABLE_ENDPOINTS = [
-  { path: "GET /api/notifications", why: "Notification delivery (email/push) not implemented; in-app alerts available via /api/alerts." },
+  { path: "POST /api/wallet/deposit", why: "Deposits and custody are disabled: no licensed entity or payment provider is configured." },
+  { path: "POST /api/brokers/{id}/orders", why: "Order placement is not offered; the platform is paper-trading only." },
 ];

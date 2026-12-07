@@ -32,6 +32,7 @@ from app.scheduler.jobs import start_scheduler, stop_scheduler
 from app.models import signal, portfolio, position, price_cache, backtest, shadow_ledger  # noqa: F401
 from app.models import scan_snapshot, scan_attempt_status, scan_coordinator  # noqa: F401
 from app.models import watchlist, alert, user  # noqa: F401
+from app.models import modules  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))

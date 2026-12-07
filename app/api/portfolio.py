@@ -249,6 +249,18 @@ async def _close_position_at_market(
         raise HTTPException(status_code=400, detail="Position already closed")
 
     await db.refresh(position)
+    # First verified closed trade qualifies a pending referral. Never let a
+    # referral problem fail the user's close.
+    try:
+        from app.services.referrals import qualify
+
+        await qualify(db, user_id)
+    except Exception:  # noqa: BLE001 - a referral problem must not fail the close
+        import logging
+
+        logging.getLogger("nse_platform.portfolio").exception(
+            "Referral qualification failed for user %s", user_id
+        )
     return position
 
 

@@ -75,6 +75,21 @@ class Settings(BaseSettings):
     SMTP_USE_TLS: bool = True
     MAIL_FROM: str = "no-reply@jayu.local"
 
+    # Broker integration clients. Absent values keep broker linking BLOCKED:
+    # a catalogue entry is never treated as a connection.
+    BROKER_OAUTH_CLIENT_ID: str | None = None
+    BROKER_OAUTH_CLIENT_SECRET: str | None = None
+    BROKER_OAUTH_REDIRECT_URI: str | None = None
+
+    # Payout provider. Without it, approved withdrawals stop at 'approved';
+    # no code path records a real payout.
+    PAYOUT_PROVIDER: str | None = None
+    PAYOUT_API_KEY: str | None = None
+
+    # Push provider (interface only; in-app notifications never need it).
+    PUSH_PROVIDER: str | None = None
+    PUSH_API_KEY: str | None = None
+
     @model_validator(mode="before")
     @classmethod
     def _prepare_database(cls, data):

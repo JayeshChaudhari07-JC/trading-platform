@@ -52,7 +52,9 @@ async def get_user_by_id(db: AsyncSession, user_id: int) -> User | None:
     return await db.get(User, user_id)
 
 
-async def register_user(db: AsyncSession, email: str, password: str) -> User:
+async def register_user(
+    db: AsyncSession, email: str, password: str, referral_code: str | None = None
+) -> User:
     normalized = normalize_email(email)
     existing = await get_user_by_email(db, normalized)
     if existing is not None:
@@ -109,6 +111,12 @@ async def register_user(db: AsyncSession, email: str, password: str) -> User:
                 available_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
             )
         )
+        # Referral attribution happens inside the registration transaction. A
+        # bad or reused code is ignored, never an error the user can probe.
+        if referral_code:
+            from app.services.referrals import attribute
+
+            await attribute(db, user.id, referral_code, created_at=user.created_at)
         await db.commit()
     except IntegrityError:
         await db.rollback()

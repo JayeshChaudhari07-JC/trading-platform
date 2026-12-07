@@ -8,11 +8,14 @@ import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from "
 import { OverviewPage, SignalsPage, SignalDetailPage } from "./pages/app/overview.js";
 import { PositionsPage, HistoryPage, PortfolioPage, WatchlistPage, AnalyticsPage } from "./pages/app/trading.js";
 import { ChartsPage, IndicatorLibraryPage, AppScannerPage, StrategyExplorerPage, BacktestingPage, DiagnosticsPage } from "./pages/app/research.js";
+import { ProfilePage, SettingsPage, NotFoundPage } from "./pages/app/modules.js";
+import { BrokerLinkingPage } from "./pages/app/broker.js";
+import { CashbackPage, WalletPage, WithdrawalsPage } from "./pages/app/finance.js";
+import { ReferralsPage, PartnerPage } from "./pages/app/growth.js";
+import { NotificationsPage } from "./pages/app/notifications.js";
 import {
-  ProfilePage, SettingsPage, BrokerLinkingPage, CashbackPage, WalletPage,
-  WithdrawalsPage, PartnerPage, ReferralsPage, NotificationsPage,
-  AdminPage, AdminUsersPage, AdminBrokersPage, AdminAuditPage, NotFoundPage,
-} from "./pages/app/modules.js";
+  AdminPage, AdminUsersPage, AdminBrokersPage, AdminAuditPage,
+} from "./pages/app/admin.js";
 
 export const routes = [
   /* ---------------- public ---------------- */
@@ -55,7 +58,7 @@ export const routes = [
   { path: "/app/profile", shell: "app", title: "Profile", view: () => ProfilePage() },
   { path: "/app/settings", shell: "app", title: "Account settings", view: () => SettingsPage() },
 
-  /* ---------------- future modules ---------------- */
+  /* ---------------- platform modules ---------------- */
   { path: "/app/broker-linking", shell: "app", title: "Broker linking", view: () => BrokerLinkingPage() },
   { path: "/app/cashback", shell: "app", title: "Cashback", view: () => CashbackPage() },
   { path: "/app/wallet", shell: "app", title: "Wallet", view: () => WalletPage() },

@@ -16,6 +16,7 @@ jinja2==3.1.4
 python-multipart==0.0.9
 websockets==12.0
 python-dotenv==1.0.1
+cryptography==42.0.8
 
 # Test suite only — not required to run the app itself
 pytest==8.2.2

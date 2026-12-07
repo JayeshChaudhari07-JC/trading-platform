@@ -445,3 +445,48 @@ Partial / not implemented (unchanged, honestly labelled in the UI):
 - SQLite (local/test): copy the database file identified by `DATABASE_URL` while the app is stopped, or use `.backup` via the `sqlite3` CLI.
 - PostgreSQL (production): use `pg_dump -Fc "$DATABASE_URL" > jayu.dump` and restore with `pg_restore -d "$DATABASE_URL" jayu.dump`. Always take a backup immediately before running `alembic upgrade head`.
 - Migrations are owned by Alembic; never run `create_all` or hand-edit production schema.
+
+---
+
+## Platform modules (release 0015)
+
+The TEST branch now implements the eleven planned platform modules against real
+database tables, services and tests. Full detail, API list, setup steps, security
+notes, deployment checklist and rollback: **[docs/platform-modules.md](docs/platform-modules.md)**.
+
+Summary:
+
+- **Broker linking** — catalogue, admin registry, OAuth with single-use state and
+  PKCE, Fernet-encrypted tokens, consent records, health checks and revocation.
+  Linking is **BLOCKED** (503) until `BROKER_OAUTH_CLIENT_ID` and
+  `BROKER_OAUTH_CLIENT_SECRET` are configured and the broker is enabled.
+- **Cashback** — immutable paise ledger fed only by verified broker trades;
+  admin approve/reject, wallet credit and reversal. Disabled by default.
+- **Wallet** — double-entry journal, derived balances, idempotency keys,
+  reversals. Deposits and custody remain blocked.
+- **Referrals** — one code per account, signup-only attribution, self-referral
+  and duplicate protection, qualification on first closed trade, admin release.
+- **Withdrawals** — verified-bank and balance checks, funds hold, cancel,
+  maker-checker settlement. Real payouts require a payout provider and are
+  never simulated.
+- **Partners** — application/approval with a commission rate, partner-scoped
+  dashboard and commission ledger.
+- **Notifications** — in-app alert evaluation with dedupe-keyed history,
+  read/unread. Email/push report honestly as unconfigured.
+- **Admin overview / user management / broker management** — real counters,
+  module states, warnings, searchable pagination, audited privileged actions.
+- **Audit & reconciliation** — append-only action log; statement import matched
+  against real wallet references, with unmatched/duplicate exceptions.
+
+New environment variables (placeholders in `.env.example`):
+`BROKER_OAUTH_CLIENT_ID`, `BROKER_OAUTH_CLIENT_SECRET`,
+`BROKER_OAUTH_REDIRECT_URI`, `PAYOUT_PROVIDER`, `PAYOUT_API_KEY`,
+`PUSH_PROVIDER`, `PUSH_API_KEY`.
+
+Migration head: `0015_platform_modules` (additive; 18 new tables; no changes to
+existing users, portfolios, positions or signals). `cryptography==42.0.8` was
+added for encrypted credential storage.
+
+Tests: `pytest` (SQLite) and the disposable PostgreSQL runner
+(`.venv/bin/python audit/pg_release_check.py`) both pass, including fresh
+migrations and the new module suites.

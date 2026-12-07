@@ -10,6 +10,12 @@ export function inr(value, { compact = false, decimals = 2 } = {}) {
   return "₹" + value.toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
 
+/** Integer paise -> ₹ string. Financial values are never floats upstream. */
+export function inrPaise(paise) {
+  if (typeof paise !== "number" || !Number.isFinite(paise)) return EM_DASH;
+  return "₹" + (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 export function num(value, decimals = 2) {
   if (!isNum(value)) return EM_DASH;
   return value.toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });

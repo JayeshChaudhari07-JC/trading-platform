@@ -46,6 +46,18 @@ async def evaluate_alerts_for_symbol(db: AsyncSession, symbol: str, price: float
             alert.triggered = True
             alert.triggered_at = now
             triggered_count += 1
+            if alert.user_id is not None:
+                from app.services import notifications
+
+                await notifications.create(
+                    db,
+                    user_id=alert.user_id,
+                    title=f"{alert.symbol} {alert.condition} {alert.threshold:g}",
+                    body=f"Price alert triggered at {price:g}.",
+                    kind="alert",
+                    dedupe_key=f"alert:{alert.id}:{now:%Y%m%d%H%M}",
+                    alert_id=alert.id,
+                )
         elif not match:
             # reset triggered state when condition no longer holds
             alert.triggered = False
