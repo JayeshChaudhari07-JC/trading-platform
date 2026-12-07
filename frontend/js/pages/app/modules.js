@@ -376,7 +376,15 @@ export function AdminPage() {
     pageHead({ title: "Admin overview", description: "Accounts, roles and per-user data ownership are enforced by the API. Only administrators can open user management.", actions: [badge("Admin role active", "success")] }),
     notice(el("span", {}, el("b", {}, "Access control: "), "administration endpoints require role=admin on the server; hiding a menu item is never the control. Administrators cannot demote or disable themselves, and the last active admin is protected."), "info"),
     el("div", { class: "grid grid--3" },
-      ...["User management", "Broker management", "Audit & reconciliation", "Plan & entitlements", "Data feed status", "Feature flags"].map((t) => card({
+      card({
+        title: "User management",
+        actions: [badge("Available", "success")],
+        body: el("div", { class: "stack", style: { gap: "var(--sp-2)" } },
+          el("p", { class: "small muted" }, "List accounts, change roles and enable or disable access."),
+          el("a", { class: "btn btn--sm", href: "/app/admin/users" }, icon("users"), "Open user management"),
+        ),
+      }),
+      ...["Broker management", "Audit & reconciliation", "Plan & entitlements", "Data feed status", "Feature flags"].map((t) => card({
         title: t,
         actions: [badge("Planned", "info")],
         body: el("p", { class: "small muted" }, "No screen, endpoint or table exists for this capability yet."),
