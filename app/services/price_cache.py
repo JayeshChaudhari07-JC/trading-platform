@@ -23,6 +23,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.price_cache import PriceCache
 from app.services.data_fetcher import fetch_all
 from app.services.indicators import chart_result_to_df
+from app.services.market_data import _sanitize_provider_error
 
 
 async def populate_cache(symbols: list[str], interval: str = "15m", rng: str = "5d") -> dict:
@@ -42,7 +43,7 @@ async def populate_cache(symbols: list[str], interval: str = "15m", rng: str = "
     async with AsyncSessionLocal() as session:
         for r in results:
             if r["error"] is not None:
-                errors.append({"symbol": r["symbol"], "error": r["error"]})
+                errors.append({"symbol": r["symbol"], "error": _sanitize_provider_error(r["symbol"], str(r["error"]))})
                 continue
 
             df = chart_result_to_df(r["raw"])

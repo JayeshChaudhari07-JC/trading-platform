@@ -26,6 +26,7 @@ from app.schemas.portfolio import (
 )
 from app.services.data_fetcher import fetch_all
 from app.services.indicators import chart_result_to_df
+from app.services.market_data import _sanitize_provider_error
 from app.services.paper_trading import (
     open_position,
     close_position,
@@ -169,7 +170,8 @@ async def get_portfolio_valuation(
             symbol = item["symbol"]
             df = chart_result_to_df(item.get("raw"))
             if df is None or len(df) == 0:
-                error_map[symbol] = item.get("error") or "No price data available"
+                raw_err = item.get("error")
+                error_map[symbol] = _sanitize_provider_error(symbol, raw_err) if raw_err else "No price data available"
                 continue
             price_map[symbol] = round(float(df.iloc[-1]["close"]), 2)
 

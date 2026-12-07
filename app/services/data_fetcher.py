@@ -7,7 +7,6 @@ NOTE: unofficial endpoint. Fine for paper trading; swap for a licensed
 broker API (Kite Connect / Upstox / Fyers) before any real-money features.
 """
 import asyncio
-import time
 from typing import Any
 
 import httpx

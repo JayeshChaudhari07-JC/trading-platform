@@ -23,6 +23,7 @@ from app.services.exit_logic import (
 )
 from app.services.data_fetcher import fetch_all
 from app.services.indicators import chart_result_to_df
+from app.services.market_data import _sanitize_provider_error
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -101,12 +102,12 @@ async def fetch_latest_quote(symbol: str):
     try:
         fetched = await fetch_all([symbol], interval="15m", rng="1d")
     except Exception as exc:  # noqa: BLE001
-        return None, None, f"Market data request failed: {exc}"
+        return None, None, _sanitize_provider_error(symbol, str(exc))
     if not fetched:
         return None, None, "No market data returned"
     item = fetched[0]
     if item.get("error"):
-        return None, None, str(item["error"])
+        return None, None, _sanitize_provider_error(symbol, str(item["error"]))
     df = chart_result_to_df(item.get("raw"))
     if df is None or len(df) == 0:
         return None, None, "No usable price candles"
@@ -158,14 +159,14 @@ async def resolve_market_exit_price(symbol: str) -> dict:
     try:
         fetched = await fetch_all([symbol], interval="15m", rng="1d")
     except Exception as exc:  # noqa: BLE001
-        return {"price": None, "fetched_at": None, "source": None, "error": f"Market data request failed: {exc}"}
+        return {"price": None, "fetched_at": None, "source": None, "error": _sanitize_provider_error(symbol, str(exc))}
 
     if not fetched:
         return {"price": None, "fetched_at": None, "source": None, "error": "No market data returned"}
 
     item = fetched[0]
     if item.get("error"):
-        return {"price": None, "fetched_at": None, "source": None, "error": str(item["error"])}
+        return {"price": None, "fetched_at": None, "source": None, "error": _sanitize_provider_error(symbol, str(item["error"]))}
 
     df = chart_result_to_df(item.get("raw"))
     if df is None or len(df) == 0:
