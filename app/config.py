@@ -97,6 +97,15 @@ class Settings(BaseSettings):
     SCAN_INTERVAL_MINUTES: int = 5
     DEFAULT_VIRTUAL_CAPITAL: float = 500_000.0
 
+    @model_validator(mode="after")
+    def _validate_scan_interval(self):
+        # CronTrigger's minute field only accepts 1..59 for */N steps.
+        # Clamp out-of-range values to the default instead of crashing at
+        # startup; the scheduler also guards against this.
+        if not isinstance(self.SCAN_INTERVAL_MINUTES, int) or not (1 <= self.SCAN_INTERVAL_MINUTES <= 59):
+            self.SCAN_INTERVAL_MINUTES = 5
+        return self
+
     # Stage B paper-position entry controls (configurable defaults).
     RISK_PER_TRADE_PCT: float = 0.01
     MAX_POSITION_PCT_OF_CAPITAL: float = 0.25

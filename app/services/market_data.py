@@ -79,6 +79,21 @@ class CandleSeries:
     error: Optional[str] = None
 
 
+def _sanitize_provider_error(symbol: str, error: str | None) -> str:
+    """Short, actionable message instead of raw provider exception text."""
+    text = (error or "").lower()
+    if "404" in text or "not found" in text:
+        return (
+            f"Could not resolve '{symbol}'. Use the Yahoo/NSE ticker with its "
+            "exchange suffix, for example RELIANCE.NS."
+        )
+    if "429" in text or "too many requests" in text or "rate" in text:
+        return "The quote provider is rate-limiting requests right now. Try again in a minute."
+    if "timeout" in text or "timed out" in text:
+        return f"The quote provider timed out for '{symbol}'. Try again shortly."
+    return f"Could not fetch market data for '{symbol}'. Try again shortly."
+
+
 def _cache_key(symbol: str, interval: str, rng: str) -> str:
     return f"{symbol}|{interval}|{rng}"
 
@@ -116,7 +131,16 @@ def _latest_quote(candles: list[Candle]) -> tuple[Optional[float], Optional[floa
     change_pct = None
     if prev is not None and prev.close not in (0, None):
         change_pct = round(((last.close - prev.close) / prev.close) * 100, 2)
-    return last.close, change_pct, last.volume
+    # The most recent (often in-progress) candle can carry a zero volume from
+    # the provider. Fall back to the nearest completed candle's volume so
+    # quotes don't report 0 for symbols that do have volume (indices keep 0).
+    volume = last.volume
+    if not volume:
+        for c in reversed(candles[:-1]):
+            if c.volume:
+                volume = c.volume
+                break
+    return last.close, change_pct, volume
 
 
 async def get_candles(
@@ -157,7 +181,7 @@ async def get_candles(
     try:
         result = await _fetch_raw(symbol, yahoo_interval, rng)
         if result.get("error") is not None:
-            raise RuntimeError(result["error"])
+            raise RuntimeError(_sanitize_provider_error(symbol, result["error"]))
         raw = result.get("raw")
         candles = _raw_to_candles(raw)
         if not candles:
@@ -179,9 +203,9 @@ async def get_candles(
         if use_cache and "stale_series" in locals():
             stale_series.source = "stale"
             stale_series.is_stale = True
-            stale_series.error = str(exc)
+            stale_series.error = _sanitize_provider_error(symbol, str(exc))
             return stale_series
-        return CandleSeries(symbol=symbol, interval=interval, error=str(exc), source="stale", is_stale=True)
+        return CandleSeries(symbol=symbol, interval=interval, error=_sanitize_provider_error(symbol, str(exc)), source="stale", is_stale=True)
 
 
 async def get_quote(symbol: str, interval: str = "15m") -> Quote:
