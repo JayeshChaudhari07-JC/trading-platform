@@ -23,6 +23,7 @@ from app.services.mtf_engine import check_mtf_confirmation
 from app.services.indicators import chart_result_to_df, add_indicators
 from app.services.sector_map import get_sector_proxy
 from app.services.paper_trading import resolve_open_positions
+from app.services.alerts import evaluate_alerts_for_symbol
 from app.services.shadow_ledger import log_shadow_signals, resolve_shadow_entries
 from app.core.websocket_manager import manager as ws_manager
 from app.models.signal import SignalHistory
@@ -395,6 +396,14 @@ async def _run_full_scan_impl() -> dict:
     # services/shadow_ledger.py. Uses the persisted signal id when there is one.
     await _log_shadow_scan(qualifying_signals + developing_signals)
 
+    # Alert evaluation: evaluate stored (price/indicator) alerts against this
+    # scan's latest prices. Delivery (email/push) is NOT implemented and
+    # requires an external provider; only in-app triggered state is updated.
+    try:
+        await _evaluate_stored_alerts(batch["15m"])
+    except Exception:
+        logger.exception("Alert evaluation pass failed")
+
     _latest_scan_cache = scan_result
     _latest_diagnostics_cache = {
         "scan_timestamp": scan_result["scan_timestamp"],
@@ -483,6 +492,26 @@ async def _resolve_intraday_exits(batch_15m: dict, now: datetime) -> None:
             "Auto-exit pass: %d position(s), %d shadow entry(ies) closed",
             len(closed_positions), len(closed_entries),
         )
+
+
+async def _evaluate_stored_alerts(batch_15m: dict) -> None:
+    """Evaluate stored alerts against this scan's latest prices (in-app only)."""
+    from app.db.session import AsyncSessionLocal
+    from app.services.indicators import chart_result_to_df
+
+    async with AsyncSessionLocal() as session:
+        for symbol, payload in (batch_15m or {}).items():
+            df = chart_result_to_df(payload.get("raw") if isinstance(payload, dict) else None)
+            if df is None or len(df) == 0:
+                continue
+            try:
+                price = float(df.iloc[-1]["close"])
+            except Exception:
+                continue
+            try:
+                await evaluate_alerts_for_symbol(session, symbol, price)
+            except Exception:
+                logger.exception("Alert evaluation failed for %s", symbol)
 
 
 async def _log_shadow_scan(signals: list[dict]) -> None:

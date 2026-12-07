@@ -7,7 +7,7 @@ used to serve a newly registered account.
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select, update, text, func
 from datetime import datetime, timezone
 import pytz
 
@@ -50,14 +50,71 @@ async def get_or_create_portfolio(db: AsyncSession, user_id: int | None = None, 
     result = await db.execute(stmt)
     portfolio = result.scalar_one_or_none()
     if portfolio is None:
+        bind = getattr(db, "bind", None)
+        dialect_name = getattr(getattr(bind, "dialect", None), "name", "") or ""
+        is_pg = "postgres" in dialect_name
+
+        if user_id is None:
+            # Legacy singleton row is always id=1.
+            new_id = PORTFOLIO_ID
+        elif is_pg:
+            # PostgreSQL-native, race-free id allocation via the serial
+            # sequence. nextval() is atomic: concurrent transactions never
+            # receive the same value.
+            # Ensure the legacy row (id=1) exists so the sequence is past 1.
+            # Capture rowcount: only the transaction that actually inserts the
+            # legacy row advances the sequence; an already-existing legacy row
+            # means the sequence was advanced when it was created.
+            try:
+                res = await db.execute(
+                    text(
+                        "INSERT INTO portfolio (id, user_id, virtual_capital, "
+                        "available_capital, total_realized_pnl, total_trades, "
+                        "winning_trades, updated_at) "
+                        "VALUES (1, NULL, :cap, :cap, 0, 0, 0, now()) "
+                        "ON CONFLICT (id) DO NOTHING"
+                    ),
+                    {"cap": settings.DEFAULT_VIRTUAL_CAPITAL},
+                )
+                if (getattr(res, "rowcount", 0) or 0) == 1:
+                    seq = await db.scalar(text("SELECT pg_get_serial_sequence('portfolio', 'id')"))
+                    await db.execute(text("SELECT setval(:seq, 1)"), {"seq": seq})
+            except Exception:
+                pass
+            seq = await db.scalar(text("SELECT pg_get_serial_sequence('portfolio', 'id')"))
+            new_id = await db.scalar(text(f"SELECT nextval('{seq}')"))
+        else:
+            # SQLite serialises writes, so MAX(id)+1 is safe here.
+            max_id = await db.scalar(select(func.max(Portfolio.id)))
+            new_id = max((max_id or 0) + 1, PORTFOLIO_ID + 1)
+
         portfolio = Portfolio(
-            id=PORTFOLIO_ID if user_id is None else None,
+            id=new_id,
             user_id=user_id,
             virtual_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
             available_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
         )
         db.add(portfolio)
-        await db.commit()
+        # Legacy row inserted explicitly (id=1): PostgreSQL does not advance
+        # the underlying sequence, so advance it now (idempotent on PG).
+        if user_id is None:
+            try:
+                if is_pg:
+                    await db.execute(
+                        text("SELECT setval(pg_get_serial_sequence('portfolio', 'id'), :v)"),
+                        {"v": new_id},
+                    )
+            except Exception:
+                pass
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            result = await db.execute(stmt)
+            existing = result.scalar_one_or_none()
+            if existing is not None:
+                return existing
+            raise
         await db.refresh(portfolio)
     return portfolio
 

@@ -5,12 +5,13 @@ Every query carries ``Position.user_id == current_user.id`` (or
 positions. Closing someone else's position id yields 404, not 403, so the API
 does not confirm that the id exists.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from datetime import datetime
 
 from app.api.deps import get_current_user
+from sqlalchemy import delete as sql_delete
 from app.config import settings
 from app.core.auth import AuthUser
 from app.db.session import get_db
@@ -273,3 +274,77 @@ async def close_position_at_market(
 ):
     """Explicit alias for the server-side market close path."""
     return await _close_position_at_market(position_id, db, user.id)
+
+
+@router.get("/export")
+async def export_portfolio(
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    """Export this account's portfolio summary, positions and trade history as JSON."""
+    portfolio = await get_or_create_portfolio(db, user.id)
+    pos_result = await db.execute(
+        select(Position).where(Position.user_id == user.id).order_by(Position.id.desc())
+    )
+    positions = pos_result.scalars().all()
+    return {
+        "exported_at": datetime.utcnow().isoformat(),
+        "user_id": user.id,
+        "portfolio": {
+            "virtual_capital": portfolio.virtual_capital,
+            "available_capital": portfolio.available_capital,
+            "total_realized_pnl": portfolio.total_realized_pnl,
+            "total_trades": portfolio.total_trades,
+            "winning_trades": portfolio.winning_trades,
+        },
+        "positions": [
+            {
+                "id": p.id,
+                "symbol": p.symbol,
+                "status": p.status,
+                "entry_price": p.entry_price,
+                "stop_loss": p.stop_loss,
+                "target": p.target,
+                "quantity": p.quantity,
+                "realized_pnl": p.realized_pnl,
+                "opened_at": p.opened_at.isoformat() if p.opened_at else None,
+                "closed_at": p.closed_at.isoformat() if p.closed_at else None,
+                "exit_price": p.exit_price,
+                "outcome": p.outcome,
+            }
+            for p in positions
+        ],
+    }
+
+
+@router.post("/reset")
+async def reset_portfolio(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    """Reset this account's paper portfolio after strong confirmation.
+
+    Requires the confirmation phrase 'RESET MY PORTFOLIO' in the JSON body.
+    Revokes nothing; the account stays signed in.
+    """
+    payload = None
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = None
+    confirmation = (payload or {}).get("confirmation") if isinstance(payload, dict) else None
+    if confirmation != "RESET MY PORTFOLIO":
+        raise HTTPException(400, "Confirmation phrase required: 'RESET MY PORTFOLIO'")
+
+    # delete positions
+    await db.execute(sql_delete(Position).where(Position.user_id == user.id))
+    portfolio = await get_or_create_portfolio(db, user.id)
+    portfolio.virtual_capital = settings.DEFAULT_VIRTUAL_CAPITAL
+    portfolio.available_capital = settings.DEFAULT_VIRTUAL_CAPITAL
+    portfolio.total_realized_pnl = 0.0
+    portfolio.total_trades = 0
+    portfolio.winning_trades = 0
+    portfolio.updated_at = datetime.utcnow()
+    await db.commit()
+    return {"reset": True, "detail": "Portfolio reset to initial virtual capital."}

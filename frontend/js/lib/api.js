@@ -78,6 +78,11 @@ export const api = {
   forgotPassword: (email) => request("/auth/forgot-password", { method: "POST", body: { email } }),
   resetPassword: (token, newPassword) =>
     request("/auth/reset-password", { method: "POST", body: { token, new_password: newPassword } }),
+  changePassword: (currentPassword, newPassword) =>
+    request("/auth/change-password", { method: "POST", body: { current_password: currentPassword, new_password: newPassword } }),
+  preferences: () => request("/auth/preferences"),
+  updatePreferences: (preferences) =>
+    request("/auth/preferences", { method: "PATCH", body: { preferences } }),
 
   /* --- administration (admin role only) --- */
   adminUsers: (limit = 100, offset = 0) => request(`/admin/users?limit=${limit}&offset=${offset}`),
@@ -96,6 +101,9 @@ export const api = {
   /* --- paper portfolio (existing endpoints) --- */
   portfolio: () => request("/portfolio/"),
   portfolioValuation: () => request("/portfolio/valuation"),
+  portfolioExport: () => request("/portfolio/export"),
+  portfolioReset: (confirmation) =>
+    request("/portfolio/reset", { method: "POST", body: { confirmation } }),
   closePosition: (id) => request(`/portfolio/positions/${id}/close`, { method: "POST" }),
   tradeHistory: (limit = 100) => request(`/portfolio/history?limit=${limit}`),
 

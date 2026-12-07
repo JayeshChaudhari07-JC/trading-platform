@@ -9,7 +9,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,8 +71,39 @@ async def register_user(db: AsyncSession, email: str, password: str) -> User:
         await db.flush()
         # Every user gets their own portfolio and virtual capital. No existing
         # (legacy) data is ever attached here — see scripts/manage_users.py.
+        # Allocate a race-free portfolio id. On PostgreSQL use the serial
+        # sequence (nextval is atomic); on SQLite (writes serialise) fall back
+        # to MAX(id)+1.
+        bind = getattr(db, "bind", None)
+        dialect_name = getattr(getattr(bind, "dialect", None), "name", "") or ""
+        is_pg = "postgres" in dialect_name
+        if is_pg:
+            # Ensure legacy row (id=1) exists so the sequence is past 1.
+            # Advance sequence only when THIS transaction inserted the legacy row.
+            try:
+                res = await db.execute(
+                    text(
+                        "INSERT INTO portfolio (id, user_id, virtual_capital, "
+                        "available_capital, total_realized_pnl, total_trades, "
+                        "winning_trades, updated_at) "
+                        "VALUES (1, NULL, :cap, :cap, 0, 0, 0, now()) "
+                        "ON CONFLICT (id) DO NOTHING"
+                    ),
+                    {"cap": settings.DEFAULT_VIRTUAL_CAPITAL},
+                )
+                if (getattr(res, "rowcount", 0) or 0) == 1:
+                    seq = await db.scalar(text("SELECT pg_get_serial_sequence('portfolio', 'id')"))
+                    await db.execute(text("SELECT setval(:seq, 1)"), {"seq": seq})
+            except Exception:
+                pass
+            seq = await db.scalar(text("SELECT pg_get_serial_sequence('portfolio', 'id')"))
+            new_portfolio_id = await db.scalar(text(f"SELECT nextval('{seq}')"))
+        else:
+            max_portfolio_id = await db.scalar(select(func.max(Portfolio.id)))
+            new_portfolio_id = max((max_portfolio_id or 0) + 1, 2)
         db.add(
             Portfolio(
+                id=new_portfolio_id,
                 user_id=user.id,
                 virtual_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
                 available_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
@@ -223,6 +254,51 @@ async def set_user_role(db: AsyncSession, user: User, role: str) -> User:
     if role not in VALID_ROLES:
         raise AccountError("Invalid role.", 400)
     user.role = role
+    user.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def change_password(
+    db: AsyncSession,
+    user: User,
+    current_password: str,
+    new_password: str,
+    keep_session_token: str | None = None,
+) -> None:
+    """Verify the current password, set a new one, revoke other sessions.
+
+    The session identified by ``keep_session_token`` (if provided) is kept so
+    the caller stays signed in; every other session is revoked.
+    """
+    from app.core.auth import hash_password, verify_password
+
+    valid = await asyncio.to_thread(verify_password, current_password, user.password_hash)
+    if not valid:
+        raise AccountError("Current password is incorrect.", 400)
+
+    user.password_hash = await asyncio.to_thread(hash_password, new_password)
+    user.updated_at = datetime.utcnow()
+    if keep_session_token:
+        await db.execute(
+            update(UserSession)
+            .where(
+                UserSession.user_id == user.id,
+                UserSession.revoked_at.is_(None),
+                UserSession.token_hash != hash_token(keep_session_token),
+            )
+            .values(revoked_at=datetime.utcnow())
+        )
+    else:
+        await revoke_all_sessions(db, user.id)
+    await db.commit()
+
+
+async def update_preferences(db: AsyncSession, user: User, preferences: dict) -> User:
+    merged = dict(user.preferences or {})
+    merged.update(preferences or {})
+    user.preferences = merged
     user.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(user)

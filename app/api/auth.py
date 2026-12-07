@@ -26,13 +26,16 @@ from app.db.session import get_db
 from app.services.accounts import (
     AccountError,
     authenticate_user,
+    change_password,
     consume_password_reset_token,
     create_session,
     get_user_by_email,
+    get_user_by_id,
     issue_password_reset_token,
     register_user,
     resolve_session,
     revoke_session,
+    update_preferences,
 )
 from app.services.mailer import send_password_reset_email
 
@@ -291,3 +294,51 @@ async def reset_password(request: Request, db: AsyncSession = Depends(get_db)):
     return _no_store(
         {"reset": True, "detail": "Password updated. Sign in with the new password."}
     )
+
+
+@router.post("/change-password")
+async def change_password_endpoint(request: Request, db: AsyncSession = Depends(get_db)):
+    user = await resolve_session(db, request.cookies.get(SESSION_COOKIE_NAME))
+    if user is None:
+        return _no_store({"detail": "Authentication required."}, 401)
+
+    payload = await _json_body(request)
+    current = payload.get("current_password") if payload else None
+    new = payload.get("new_password") if payload else None
+    if not isinstance(current, str) or not isinstance(new, str):
+        return _no_store({"detail": "Current and new passwords are required."}, 400)
+    strength_error = validate_password_strength(new)
+    if strength_error:
+        return _no_store({"detail": strength_error}, 400)
+
+    db_user = await get_user_by_id(db, user.id)
+    if db_user is None or not db_user.is_active:
+        return _no_store({"detail": "Authentication required."}, 401)
+    try:
+        await change_password(db, db_user, current, new, keep_session_token=request.cookies.get(SESSION_COOKIE_NAME))
+    except AccountError as exc:
+        return _no_store({"detail": exc.message}, exc.status_code)
+    return _no_store({"changed": True, "detail": "Password updated."})
+
+
+@router.get("/preferences")
+async def get_preferences(request: Request, db: AsyncSession = Depends(get_db)):
+    user = await resolve_session(db, request.cookies.get(SESSION_COOKIE_NAME))
+    if user is None:
+        return _no_store({"detail": "Authentication required."}, 401)
+    db_user = await get_user_by_id(db, user.id)
+    return _no_store({"preferences": db_user.preferences or {}})
+
+
+@router.patch("/preferences")
+async def patch_preferences(request: Request, db: AsyncSession = Depends(get_db)):
+    user = await resolve_session(db, request.cookies.get(SESSION_COOKIE_NAME))
+    if user is None:
+        return _no_store({"detail": "Authentication required."}, 401)
+    payload = await _json_body(request)
+    prefs = payload.get("preferences") if payload else None
+    if not isinstance(prefs, dict):
+        return _no_store({"detail": "preferences must be an object."}, 400)
+    db_user = await get_user_by_id(db, user.id)
+    await update_preferences(db, db_user, prefs)
+    return _no_store({"preferences": db_user.preferences or {}})

@@ -26,3 +26,7 @@ node_modules/
 neon.ts
 package.json
 package-lock.json
+
+# QA artifacts and DB backups (never deploy)
+audit/
+backups/

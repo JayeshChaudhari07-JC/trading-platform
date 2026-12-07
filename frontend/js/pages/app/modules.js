@@ -1,10 +1,10 @@
 /* Account pages, future platform modules and admin scaffolding.
  * Every future module states plainly that it is not implemented and what it needs. */
 import { el, icon } from "../../lib/dom.js";
-import { card, badge, notice, kv, table, emptyState, statusBadge, pageHead, dataTag } from "../../ui.js";
-import { SESSION } from "../../lib/data.js";
+import { card, badge, notice, kv, table, emptyState, statusBadge, pageHead, dataTag, authState, errorState, stat } from "../../ui.js";
+import { SESSION, pageLoader } from "../../lib/data.js";
 import { api, ApiError } from "../../lib/api.js";
-import { dateTime } from "../../lib/format.js";
+import { dateTime, num, EM_DASH } from "../../lib/format.js";
 
 const statusMap = {
   planned: ["Planned", "info"],
@@ -132,54 +132,186 @@ export function ProfilePage() {
 
 /* ==================== SETTINGS ==================== */
 export function SettingsPage() {
-  const toggleRow = (title, text, enabled, note) => el("div", { class: "row-between", style: { padding: "12px 0", borderBottom: "1px solid var(--line-soft)" } },
+  const loadPage = pageLoader();
+  const status = el("div");
+  const body = el("div");
+
+  const showStatus = (message, variant = "info") => {
+    status.replaceChildren(notice(el("span", {}, message), variant));
+  };
+
+  const savePreference = async (key, value, input) => {
+    if (input) input.disabled = true;
+    try {
+      await api.updatePreferences({ [key]: value });
+      showStatus("Preference saved.", "info");
+    } catch (err) {
+      if (input) input.checked = !value;
+      showStatus(err instanceof ApiError ? err.message : "Could not save preference.", "warn");
+    } finally {
+      if (input) input.disabled = false;
+    }
+  };
+
+  const toggleRow = (title, text, control) => el("div", { class: "row-between", style: { padding: "12px 0", borderBottom: "1px solid var(--line-soft)" } },
     el("div", {}, el("div", { class: "small strong" }, title), el("div", { class: "xs muted", style: { maxWidth: "50ch" } }, text)),
-    el("span", { class: "badge" + (enabled ? " badge--success" : "") }, note || (enabled ? "Enabled" : "Disabled")),
+    control,
   );
 
-  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Account settings", description: "Preferences are limited because preferences would need somewhere to be stored. None of these controls write anything." }),
-    el("div", { class: "dash-grid" },
-      el("div", { class: "dash-col" },
-        card({
-          title: "Interface",
-          body: el("div", {},
-            toggleRow("Theme", "JAYU ships a single dark trading theme; a light theme is not designed.", true, "Dark"),
-            toggleRow("Reduced motion", "Respects the operating system's reduced-motion preference automatically.", true),
-            toggleRow("Compact tables", "Density is fixed per view so columns stay readable on mobile.", false, "Fixed"),
-            toggleRow("Currency", "All monetary values are INR; the backend has no currency field.", true, "INR"),
-          ),
-        }),
-        card({
-          title: "Notifications",
-          body: el("div", {},
-            toggleRow("Signal alerts", "Requires an email or push provider, neither of which is configured.", false),
-            toggleRow("Exit alerts", "Same dependency as signal alerts.", false),
-            toggleRow("Daily summary", "No scheduled mail job exists.", false),
-          ),
-        }),
-      ),
-      el("div", { class: "dash-col" },
-        card({
-          title: "Security",
-          body: el("div", { class: "stack", style: { gap: "12px" } },
-            el("p", { class: "small muted" }, "The password is an scrypt verifier stored as a deployment secret. Changing it is an operator action, not a self-service screen."),
-            el("a", { class: "btn btn--sm", href: "/forgot-password" }, "How to change the password", icon("arrowRight")),
-          ),
-        }),
-        card({
-          title: "Danger zone",
-          body: el("div", { class: "stack", style: { gap: "12px" } },
-            el("p", { class: "small muted" }, "Resetting the paper portfolio would delete positions and history. That is a destructive, irreversible database operation and is deliberately not exposed in the interface."),
-            el("div", { class: "row" },
-              el("button", { class: "btn btn--sm btn--danger", disabled: true }, "Reset portfolio"),
-              el("button", { class: "btn btn--sm", disabled: true }, "Export data"),
+  (async () => {
+    const res = await loadPage(() => api.preferences(), () => ({ preferences: {} }));
+    if (res.source === "auth") { body.replaceChildren(authState()); return; }
+    if (res.source === "error") { body.replaceChildren(errorState(res.error, { retry: () => location.reload() })); return; }
+    const prefs = res.data?.preferences || {};
+
+    const prefCheckbox = (key, label) => {
+      const input = el("input", { type: "checkbox" });
+      input.checked = !!prefs[key];
+      input.addEventListener("change", () => savePreference(key, input.checked, input));
+      return input;
+    };
+
+    /* ---- password change form ---- */
+    const currentInput = el("input", { class: "input", type: "password", placeholder: "Current password", autocomplete: "current-password" });
+    const newInput = el("input", { class: "input", type: "password", placeholder: "New password (min 12 chars)", autocomplete: "new-password" });
+    const confirmInput = el("input", { class: "input", type: "password", placeholder: "Confirm new password", autocomplete: "new-password" });
+    const pwButton = el("button", { class: "btn btn--sm btn--primary", type: "button" }, "Change password");
+    const pwStatus = el("div");
+    pwButton.addEventListener("click", async () => {
+      if (pwButton.disabled) return;
+      const current = currentInput.value;
+      const next = newInput.value;
+      const confirm = confirmInput.value;
+      if (!current || !next) { pwStatus.replaceChildren(notice(el("span", {}, "Current and new passwords are required."), "warn")); return; }
+      if (next !== confirm) { pwStatus.replaceChildren(notice(el("span", {}, "New passwords do not match."), "warn")); return; }
+      if (next.length < 12) { pwStatus.replaceChildren(notice(el("span", {}, "New password must be at least 12 characters."), "warn")); return; }
+      pwButton.disabled = true;
+      pwButton.textContent = "Changing…";
+      try {
+        await api.changePassword(current, next);
+        currentInput.value = ""; newInput.value = ""; confirmInput.value = "";
+        pwStatus.replaceChildren(notice(el("span", {}, "Password updated. Other sessions were signed out."), "info"));
+      } catch (err) {
+        pwStatus.replaceChildren(notice(el("span", {}, err instanceof ApiError ? err.message : "Password change failed."), "warn"));
+      } finally {
+        pwButton.disabled = false;
+        pwButton.textContent = "Change password";
+      }
+    });
+
+    /* ---- export ---- */
+    const exportButton = el("button", { class: "btn btn--sm", type: "button" }, "Export portfolio data");
+    const exportStatus = el("div");
+    exportButton.addEventListener("click", async () => {
+      if (exportButton.disabled) return;
+      exportButton.disabled = true;
+      exportButton.textContent = "Exporting…";
+      try {
+        const data = await api.portfolioExport();
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `portfolio-export-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        exportStatus.replaceChildren(notice(el("span", {}, "Portfolio data exported."), "info"));
+      } catch (err) {
+        exportStatus.replaceChildren(notice(el("span", {}, err instanceof ApiError ? err.message : "Export failed."), "warn"));
+      } finally {
+        exportButton.disabled = false;
+        exportButton.textContent = "Export portfolio data";
+      }
+    });
+
+    /* ---- reset ---- */
+    const phraseInput = el("input", { class: "input", placeholder: "Type RESET MY PORTFOLIO", style: { maxWidth: "260px" } });
+    const resetButton = el("button", { class: "btn btn--sm btn--danger", type: "button", disabled: true }, "Reset portfolio");
+    const resetStatus = el("div");
+    phraseInput.addEventListener("input", () => { resetButton.disabled = phraseInput.value !== "RESET MY PORTFOLIO"; });
+    resetButton.addEventListener("click", async () => {
+      if (resetButton.disabled) return;
+      if (!confirm("This permanently deletes all paper positions and history. Continue?")) return;
+      resetButton.disabled = true;
+      resetButton.textContent = "Resetting…";
+      try {
+        await api.portfolioReset(phraseInput.value);
+        phraseInput.value = "";
+        resetButton.disabled = true;
+        resetStatus.replaceChildren(notice(el("span", {}, "Portfolio reset to initial virtual capital."), "info"));
+      } catch (err) {
+        resetStatus.replaceChildren(notice(el("span", {}, err instanceof ApiError ? err.message : "Reset failed."), "warn"));
+        resetButton.disabled = phraseInput.value !== "RESET MY PORTFOLIO";
+      } finally {
+        resetButton.textContent = "Reset portfolio";
+      }
+    });
+
+    body.replaceChildren(
+      el("div", { class: "dash-grid" },
+        el("div", { class: "dash-col" },
+          card({
+            title: "Interface",
+            body: el("div", {},
+              toggleRow("Theme", "JAYU ships a single dark trading theme; a light theme is not designed.", el("span", { class: "badge" }, "Dark")),
+              toggleRow("Reduced motion", "Respects the operating system's reduced-motion preference automatically.", el("span", { class: "badge badge--success" }, "Auto")),
+              toggleRow("Compact tables", "Stored as a preference.", prefCheckbox("compact_tables", "Compact tables")),
+              toggleRow("Currency", "All monetary values are INR.", el("span", { class: "badge" }, "INR")),
             ),
-            el("div", { class: "xs dim" }, "Both actions require a backend endpoint and an explicit confirmation flow."),
-          ),
-        }),
+          }),
+          card({
+            title: "Notifications",
+            subtitle: "Stored as preferences. Delivery requires an email/push provider (see Notifications page).",
+            body: el("div", {},
+              toggleRow("Signal alerts", "In-app alert evaluation only; email/push delivery not configured.", prefCheckbox("signal_alerts", "Signal alerts")),
+              toggleRow("Exit alerts", "In-app alert evaluation only; email/push delivery not configured.", prefCheckbox("exit_alerts", "Exit alerts")),
+              toggleRow("Daily summary", "Scheduled job runs 15:30 IST Mon–Fri; email only if SMTP configured.", prefCheckbox("daily_summary", "Daily summary")),
+            ),
+          }),
+        ),
+        el("div", { class: "dash-col" },
+          card({
+            title: "Security",
+            body: el("div", { class: "stack", style: { gap: "12px" } },
+              el("p", { class: "small muted" }, "Change your password. Other active sessions are signed out on success."),
+              currentInput,
+              newInput,
+              confirmInput,
+              pwButton,
+              pwStatus,
+              el("div", { class: "xs dim" }, "Forgot password flow is also available."),
+              el("a", { class: "btn btn--sm", href: "/forgot-password" }, "Forgot password", icon("arrowRight")),
+            ),
+          }),
+          card({
+            title: "Data",
+            body: el("div", { class: "stack", style: { gap: "12px" } },
+              el("p", { class: "small muted" }, "Download your portfolio summary, positions and trade history as JSON."),
+              exportButton,
+              exportStatus,
+            ),
+          }),
+          card({
+            title: "Danger zone",
+            body: el("div", { class: "stack", style: { gap: "12px" } },
+              el("p", { class: "small muted" }, "Resetting the paper portfolio deletes all positions and history and restores initial virtual capital. This is irreversible."),
+              phraseInput,
+              resetButton,
+              resetStatus,
+              el("div", { class: "xs dim" }, "Type the exact phrase RESET MY PORTFOLIO to enable."),
+            ),
+          }),
+        ),
       ),
-    ),
+    );
+  })();
+
+  return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
+    pageHead({ title: "Account settings", description: "Preferences, security and data management for your account." }),
+    status,
+    body,
   );
 }
 
@@ -317,6 +449,66 @@ export function NotificationsPage() {
   const loadPage = pageLoader();
   const body = el("div");
   const statsRow = el("div", { class: "stat-grid" });
+  const createStatus = el("div");
+
+  /* ---- alert creation form ---- */
+  const symbolInput = el("input", { class: "input", type: "text", placeholder: "Symbol (e.g. RELIANCE.NS)", style: { textTransform: "uppercase" } });
+  const typeSelect = el("select", { class: "input" },
+    el("option", { value: "price" }, "Price"),
+    el("option", { value: "indicator" }, "Indicator"),
+    el("option", { value: "strategy" }, "Strategy"),
+  );
+  const conditionSelect = el("select", { class: "input" },
+    el("option", { value: "above" }, "Above"),
+    el("option", { value: "below" }, "Below"),
+    el("option", { value: "cross" }, "Cross"),
+  );
+  const thresholdInput = el("input", { class: "input", type: "number", step: "0.01", placeholder: "Threshold" });
+  const indicatorInput = el("input", { class: "input", type: "text", placeholder: "Indicator (optional)" });
+  const enabledInput = el("input", { type: "checkbox" });
+  enabledInput.checked = true;
+  const createButton = el("button", { class: "btn btn--sm btn--primary", type: "button" }, "Create alert");
+  let submitting = false;
+
+  const validate = () => {
+    const symbol = symbolInput.value.trim();
+    const thresholdRaw = thresholdInput.value.trim();
+    if (!symbol) return "Symbol is required.";
+    if (thresholdRaw === "") return "Threshold is required.";
+    const threshold = Number(thresholdRaw);
+    if (!Number.isFinite(threshold)) return "Threshold must be a number.";
+    return null;
+  };
+
+  createButton.addEventListener("click", async () => {
+    if (submitting) return;
+    const err = validate();
+    if (err) { createStatus.replaceChildren(notice(el("span", {}, err), "warn")); return; }
+    submitting = true;
+    createButton.disabled = true;
+    createButton.textContent = "Creating…";
+    try {
+      const payload = {
+        symbol: symbolInput.value.trim().toUpperCase(),
+        alert_type: typeSelect.value,
+        condition: conditionSelect.value,
+        threshold: Number(thresholdInput.value.trim()),
+        indicator: indicatorInput.value.trim() || null,
+        enabled: enabledInput.checked,
+      };
+      await api.alertCreate(payload);
+      symbolInput.value = ""; thresholdInput.value = ""; indicatorInput.value = "";
+      enabledInput.checked = true;
+      createStatus.replaceChildren(notice(el("span", {}, "Alert created."), "info"));
+      await reload();
+    } catch (e) {
+      createStatus.replaceChildren(notice(el("span", {}, e instanceof ApiError ? e.message : (e && e.message) || "Alert creation failed."), "warn"));
+    } finally {
+      submitting = false;
+      createButton.disabled = false;
+      createButton.textContent = "Create alert";
+    }
+  });
 
   const reload = async () => {
     body.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
@@ -327,21 +519,42 @@ export function NotificationsPage() {
       body.replaceChildren(res.source === "auth" ? authState() : errorState(res.error));
       return;
     }
+    const createCard = card({
+      title: "Create alert",
+      subtitle: "Stored server-side, evaluated in-app during scans. Email/push delivery is not configured.",
+      body: el("div", { class: "stack", style: { gap: "10px" } },
+        el("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } },
+          el("div", { class: "stack", style: { gap: "4px", flex: "1", minWidth: "160px" } }, el("span", { class: "xs muted" }, "Symbol"), symbolInput),
+          el("div", { class: "stack", style: { gap: "4px", flex: "1", minWidth: "120px" } }, el("span", { class: "xs muted" }, "Type"), typeSelect),
+          el("div", { class: "stack", style: { gap: "4px", flex: "1", minWidth: "120px" } }, el("span", { class: "xs muted" }, "Condition"), conditionSelect),
+          el("div", { class: "stack", style: { gap: "4px", flex: "1", minWidth: "120px" } }, el("span", { class: "xs muted" }, "Threshold"), thresholdInput),
+          el("div", { class: "stack", style: { gap: "4px", flex: "1", minWidth: "140px" } }, el("span", { class: "xs muted" }, "Indicator"), indicatorInput),
+        ),
+        el("div", { class: "row", style: { gap: "10px", alignItems: "center" } },
+          el("label", { class: "row", style: { gap: "6px" } }, enabledInput, el("span", { class: "small" }, "Enabled on creation")),
+          createButton,
+        ),
+        createStatus,
+      ),
+    });
+
     if (!list.length) {
-      body.replaceChildren(emptyState({ title: "No alerts", text: "Create an alert to track a symbol condition.", iconName: "bell" }));
+      body.replaceChildren(createCard, emptyState({ title: "No alerts yet", text: "Use the form above to create your first alert.", iconName: "bell" }));
       return;
     }
     const enabled = list.filter((a) => a.enabled !== false).length;
+    const triggered = list.filter((a) => a.triggered).length;
     statsRow.replaceChildren(
       stat({ label: "Alerts", value: String(list.length), meta: `${enabled} enabled`, source: res.source, accent: true }),
       stat({ label: "Enabled", value: String(enabled), meta: "toggleable", source: res.source }),
-      stat({ label: "Disabled", value: String(list.length - enabled), meta: "paused", source: res.source }),
-      stat({ label: "Delivery", value: "None", meta: "evaluation not built", source: res.source }),
+      stat({ label: "Triggered", value: String(triggered), meta: "in-app only", source: res.source }),
+      stat({ label: "Delivery", value: "In-app", meta: "email/push unavailable", source: res.source }),
     );
     body.replaceChildren(
+      createCard,
       card({
         title: "Alerts",
-        subtitle: "Stored server-side and toggleable. Automatic evaluation and delivery (email/push) are NOT implemented.",
+        subtitle: "Stored server-side and toggleable. In-app evaluation runs during scans; email/push delivery is NOT configured.",
         source: res.source,
         body: table({
           columns: [
@@ -349,6 +562,7 @@ export function NotificationsPage() {
             { label: "Condition", render: (a) => el("span", { class: "small" }, a.condition || a.rule || a.type || EM_DASH) },
             { label: "Threshold", render: (a) => el("span", { class: "mono xs" }, a.threshold != null ? num(a.threshold, 2) : (a.value != null ? num(a.value, 2) : EM_DASH)) },
             { label: "Enabled", render: (a) => badge(a.enabled === false ? "Disabled" : "Enabled", a.enabled === false ? "warn" : "success") },
+            { label: "Triggered", render: (a) => badge(a.triggered ? "Triggered" : "—", a.triggered ? "warn" : "") },
             { label: "", align: "right", render: (a) => el("div", { class: "row", style: { gap: "6px" } },
               el("button", { class: "btn btn--sm btn--ghost", onclick: async () => { try { await api.alertToggle(a.id); await reload(); } catch (e) { alert(e.message || "Toggle failed"); } } }, a.enabled === false ? "Enable" : "Disable"),
               el("button", { class: "btn btn--sm btn--ghost", onclick: async () => { if (!confirm("Delete alert?")) return; try { await api.alertDelete(a.id); await reload(); } catch (e) { alert(e.message || "Delete failed"); } } }, "Delete"),
@@ -358,14 +572,14 @@ export function NotificationsPage() {
         }),
         flush: true,
       }),
-      notice(el("span", {}, el("b", {}, "Honest status: "), "Alerts are stored and toggleable, but automatic evaluation, email and push delivery are not implemented. Do not rely on them for notifications.")),
+      notice(el("span", {}, el("b", {}, "Honest status: "), "Alerts are evaluated in-app during market scans and marked triggered. Email and push delivery are not configured, so no external notification is sent. Do not rely on them for off-platform alerts.")),
     );
   };
 
   setTimeout(reload);
 
   return el("div", { class: "stack", style: { gap: "var(--sp-4)" } },
-    pageHead({ title: "Notifications & alerts", description: "Stored alerts and their honest delivery status.", actions: [badge("Partial", "warn")] }),
+    pageHead({ title: "Notifications & alerts", description: "Create, toggle and delete alerts; evaluated in-app during scans.", actions: [badge("In-app only", "warn")] }),
     statsRow,
     body,
   );
@@ -395,7 +609,7 @@ export function AdminPage() {
       body: kv([
         ["Service", "Single FastAPI process (nse-signal-platform)"],
         ["Database", "PostgreSQL via DATABASE_URL, Alembic-managed"],
-        ["Migrations", "0001 → 0011 (0011 adds multi-user accounts)"],
+        ["Migrations", "0001 → 0014 (0011 multi-user, 0014 preferences)"],
         ["Scheduler", "In-process APScheduler during market hours"],
         ["Auth", "Per-account scrypt password + DB-backed session"],
         ["Users", "users table with user/admin roles"],

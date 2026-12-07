@@ -178,6 +178,12 @@ async def _auto_preserve_records():
     except Exception:
         pass
     try:
+        from app.models.user import PasswordResetToken, UserSession
+        models_to_track.append(PasswordResetToken)
+        models_to_track.append(UserSession)
+    except Exception:
+        pass
+    try:
         from app.models.user import User
         models_to_track.append(User)
     except Exception:
