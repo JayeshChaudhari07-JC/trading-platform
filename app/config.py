@@ -89,6 +89,21 @@ class Settings(BaseSettings):
     # Push provider (interface only; in-app notifications never need it).
     PUSH_PROVIDER: str | None = None
     PUSH_API_KEY: str | None = None
+    PUSH_ENDPOINT: str | None = None
+
+    # Broker trade webhooks. Signatures older than this are rejected.
+    BROKER_WEBHOOK_MAX_SKEW_SECONDS: int = 300
+
+    # Payout provider adapter (generic HTTP). Both must be set for settlement.
+    PAYOUT_API_URL: str | None = None
+    PAYOUT_MAX_RETRIES: int = 3
+    PAYOUT_RETRY_BACKOFF_SECONDS: int = 300
+
+    # Notification delivery attempts before a channel is marked failed.
+    NOTIFICATION_DISPATCH_MAX_ATTEMPTS: int = 3
+
+    # Audit archives are written here (gitignored). Never served statically.
+    AUDIT_ARCHIVE_DIR: str = "backups/audit-archives"
 
     @model_validator(mode="before")
     @classmethod

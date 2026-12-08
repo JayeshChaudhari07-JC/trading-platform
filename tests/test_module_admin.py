@@ -255,7 +255,10 @@ async def test_alert_evaluation_creates_one_notification_per_trigger(client, acc
     assert listing["unread"] == 1
     assert len(listing["notifications"]) == 1
     assert "INFY.NS" in listing["notifications"][0]["title"]
-    assert listing["channels"] == {"in_app": True, "email": False, "push": False}
+    assert listing["channels"]["in_app"] is True
+    assert listing["channels"]["email"] is False
+    assert listing["channels"]["push"] is False
+    assert listing["channels"]["configured"] == {"email": False, "push": False}
 
     notification_id = listing["notifications"][0]["id"]
     assert (await client.post(f"/api/notifications/{notification_id}/read", headers=ORIGIN)).status_code == 200

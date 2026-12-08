@@ -17,6 +17,7 @@ from app.core.auth import AuthUser
 from app.db.session import get_db
 from app.models.modules import BrokerTrade
 from app.schemas.modules import BrokerApiKeyRequest, BrokerLinkStartRequest
+from app.services import broker_sync
 from app.services import brokers as broker_service
 from app.services.brokers import BrokerError
 
@@ -33,6 +34,47 @@ def _base_url(request: Request) -> str:
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     host = request.headers.get("host") or request.url.netloc
     return f"{proto}://{host}"
+
+
+@router.post("/webhook/{broker_code}")
+async def broker_webhook(
+    broker_code: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Signed provider trade webhook. Authenticated by HMAC, not by a session.
+
+    A browser cannot use this route to claim a trade: it has no webhook secret,
+    and an unsigned or stale payload is rejected with 401 before any write.
+    """
+    raw = await request.body()
+    if len(raw) > 1_000_000:
+        raise HTTPException(413, "Webhook payload too large")
+    try:
+        result = await broker_sync.ingest_webhook(
+            db,
+            broker_code,
+            raw,
+            request.headers.get("x-broker-signature"),
+            request.headers.get("x-broker-timestamp"),
+        )
+    except BrokerError as exc:
+        _raise(exc)
+    return result
+
+
+@router.post("/{link_id}/refresh")
+async def refresh_link(
+    link_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    try:
+        link, broker = await broker_service.owned_link(db, link_id, user.id)
+        refreshed = await broker_sync.refresh_if_needed(db, link, broker, force=True)
+    except BrokerError as exc:
+        _raise(exc)
+    return {"link": broker_service.public_link(refreshed, broker), "refreshed": True}
 
 
 @router.get("/catalog")

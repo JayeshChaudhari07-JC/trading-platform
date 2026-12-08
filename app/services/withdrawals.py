@@ -333,19 +333,19 @@ async def mark_paid(
     request = await db.get(WithdrawalRequest, request_id)
     if request is None:
         raise WithdrawalError("Withdrawal request not found", 404)
-    if request.status != "approved":
-        raise WithdrawalError("Only approved requests can be settled.", 409)
-    if request.decided_by is not None and request.decided_by == admin.id:
-        raise WithdrawalError(
-            "Maker-checker: the administrator who approved this request cannot also settle it.",
-            403,
-        )
+    if request.status not in ("approved", "processing"):
+        raise WithdrawalError("Only approved or in-progress requests can be settled.", 409)
     config = await get_config(db, "withdrawals")
     if not config.get("payouts_enabled") or not payout_provider_configured():
         raise WithdrawalError(
             "Payouts are not configured. Set PAYOUT_PROVIDER and PAYOUT_API_KEY and enable "
             "withdrawals.payouts_enabled; nothing has been marked as paid.",
             503,
+        )
+    if request.decided_by is not None and request.decided_by == admin.id:
+        raise WithdrawalError(
+            "Maker-checker: the administrator who approved this request cannot also settle it.",
+            403,
         )
     if not (provider_ref or "").strip():
         raise WithdrawalError("A provider payout reference is required.", 400)

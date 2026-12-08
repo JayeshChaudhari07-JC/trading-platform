@@ -65,6 +65,15 @@ DEFAULTS: dict[str, dict] = {
     },
     # Partner programme: commission as a percentage of the referral reward.
     "partners": {"enabled": False, "default_commission_bps": 2000},
+    # Audit retention. Disabled by default: nothing is archived or deleted until
+    # an operator enables a policy after legal review. Financial audit events
+    # are never eligible for deletion.
+    "audit_retention": {
+        "enabled": False,
+        "retain_days": 365,
+        "delete_after_archive": False,
+        "exclude_financial": True,
+    },
 }
 
 

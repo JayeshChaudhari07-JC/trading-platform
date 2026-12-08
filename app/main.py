@@ -219,6 +219,14 @@ app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="js")
 async def require_authenticated_session(request: Request, call_next):
     path = request.url.path
 
+    # Broker trade webhooks are authenticated by HMAC signature and timestamp,
+    # not by a browser session or CSRF origin. They arrive from providers with
+    # no Origin header, so they must bypass both checks here.
+    if path.startswith("/api/brokers/webhook/"):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     # 1. CSRF: every state-changing request must come from this exact origin.
     if request.method not in ("GET", "HEAD", "OPTIONS") and not is_same_origin(
         request.headers.get("origin"),

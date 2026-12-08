@@ -18,16 +18,21 @@ ORIGIN = {"Origin": BASE_URL}
 async def clean_modules() -> None:
     from app.db.session import AsyncSessionLocal
     from app.models.modules import (
+        AuditArchive,
         AuditLog,
         BankAccount,
         Broker,
         BrokerAccount,
         BrokerLinkState,
         BrokerTrade,
+        BrokerWebhookEvent,
         CashbackEntry,
+        Dispute,
         ModuleConfig,
         Notification,
+        NotificationPreference,
         Partner,
+        PayoutAttempt,
         PartnerCommission,
         ReconciliationBatch,
         ReconciliationItem,
@@ -40,6 +45,11 @@ async def clean_modules() -> None:
 
     async with AsyncSessionLocal() as db:
         for model in (
+            PayoutAttempt,
+            Dispute,
+            BrokerWebhookEvent,
+            NotificationPreference,
+            AuditArchive,
             ReconciliationItem,
             ReconciliationBatch,
             Notification,
@@ -66,6 +76,7 @@ async def clean_modules() -> None:
         from app.services.brokers import ensure_catalogue
 
         await ensure_catalogue(db)
+        # Catalogue seed is disabled by default; tests opt in per broker.
 
 
 async def make_admin(user_id: int) -> None:

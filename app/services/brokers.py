@@ -186,6 +186,7 @@ def public_broker(b: Broker) -> dict:
         "maintenance": b.maintenance,
         "oauth_configured": bool(b.oauth_configured),
         "api_key_configured": bool(b.api_key_configured),
+        "webhook_configured": bool(b.webhook_configured),
         "linkable": linkable,
         "blocked_reason": reason or None,
     }
@@ -208,6 +209,14 @@ def public_link(link: BrokerAccount, broker: Broker | None = None) -> dict:
         "last_health_at": link.last_health_at.isoformat() if link.last_health_at else None,
         "last_health_status": link.last_health_status,
         "last_error": link.last_error,
+        "token_valid": bool(
+            link.access_token_enc
+            and (link.token_expires_at is None or link.token_expires_at > datetime.utcnow())
+        ) if link.status == "connected" else False,
+        "last_refresh_at": link.last_refresh_at.isoformat() if link.last_refresh_at else None,
+        "last_sync_at": link.last_sync_at.isoformat() if link.last_sync_at else None,
+        "last_sync_status": link.last_sync_status,
+        "last_sync_error": link.last_sync_error,
         "created_at": link.created_at.isoformat() if link.created_at else None,
     }
 
@@ -494,7 +503,16 @@ async def health_check(db: AsyncSession, user: AuthUser, link_id: int) -> dict:
             "configured, so the connection cannot be confirmed."
         )
     elif link.status == "connected":
-        if link.token_expires_at and link.token_expires_at <= now:
+        if link.token_expires_at and link.token_expires_at <= now + timedelta(seconds=300):
+            from app.services.broker_sync import refresh_if_needed
+
+            link = await refresh_if_needed(db, link, broker)
+            now = datetime.utcnow()
+        if link.status == "expired":
+            status, note = "expired", (
+                "The broker authorization expired or was revoked. Reconnect the account."
+            )
+        elif link.token_expires_at and link.token_expires_at <= now:
             if link.refresh_token_enc and _oauth_client_configured(broker):
                 status, note = "expired", "The access token expired and must be refreshed."
             else:

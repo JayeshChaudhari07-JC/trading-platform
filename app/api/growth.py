@@ -1,11 +1,13 @@
 """Referral and partner endpoints, scoped to the authenticated account."""
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.auth import AuthUser
 from app.db.session import get_db
 from app.schemas.modules import PartnerApplyRequest
+from app.services import exports as export_service
 from app.services import partners as partner_service
 from app.services import referrals as referral_service
 from app.services.audit import get_config
@@ -65,3 +67,21 @@ async def apply_partner(
     except partner_service.PartnerError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     return {"partner": partner_service.public_partner(partner, user.email)}
+
+
+@router.get("/partner/export.csv")
+async def export_my_partner(
+    db: AsyncSession = Depends(get_db), user: AuthUser = Depends(get_current_user)
+):
+    """Commission history for the signed-in partner only. No cross-partner data."""
+    partner = await partner_service.get_for_user(db, user.id)
+    if partner is None:
+        raise HTTPException(404, "No partner profile for this account")
+    return StreamingResponse(
+        export_service.partner_csv(user.id),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="partner-commissions.csv"',
+            "Cache-Control": "no-store",
+        },
+    )

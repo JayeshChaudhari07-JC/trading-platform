@@ -37,11 +37,16 @@ NEW_TABLES = {
     "notifications",
     "reconciliation_batches",
     "reconciliation_items",
+    "broker_webhook_events",
+    "payout_attempts",
+    "disputes",
+    "notification_preferences",
+    "audit_archives",
 }
 
 
 @pytest.mark.asyncio
-async def test_head_is_0015_and_all_tables_exist():
+async def test_head_is_0016_and_all_tables_exist():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     from app.db.session import engine
@@ -49,7 +54,7 @@ async def test_head_is_0015_and_all_tables_exist():
 
     config = Config("alembic.ini")
     config.set_main_option("script_location", "alembic")
-    assert ScriptDirectory.from_config(config).get_current_head() == "0015_platform_modules"
+    assert ScriptDirectory.from_config(config).get_current_head() == "0016_completion_features"
 
     async with engine.connect() as conn:
         tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))

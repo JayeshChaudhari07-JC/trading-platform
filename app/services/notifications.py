@@ -32,6 +32,9 @@ def public_notification(n: Notification) -> dict:
         "body": n.body,
         "alert_id": n.alert_id,
         "read_at": n.read_at.isoformat() if n.read_at else None,
+        "email_status": n.email_status,
+        "push_status": n.push_status,
+        "delivered_at": n.delivered_at.isoformat() if n.delivered_at else None,
         "created_at": n.created_at.isoformat() if n.created_at else None,
     }
 
@@ -47,6 +50,13 @@ async def create(
     alert_id: int | None = None,
 ) -> Notification | None:
     if not dedupe_key:
+        return None
+    # A user's channel/category preference is enforced before a row exists: a
+    # disabled category must not even create an in-app notification.
+    from app.services.delivery import category_enabled, get_preferences
+
+    prefs = await get_preferences(db, user_id)
+    if not prefs.get("in_app", True) or not category_enabled(prefs, kind):
         return None
     existing = (
         await db.execute(

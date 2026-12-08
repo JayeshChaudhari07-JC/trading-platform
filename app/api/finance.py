@@ -5,6 +5,7 @@ session. Amounts are integer paise. Real-money movement stays disabled unless
 an operator enables it; the status payload says so explicitly.
 """
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -12,7 +13,9 @@ from app.core.auth import AuthUser
 from app.db.session import get_db
 from app.schemas.modules import BankAccountRequest, WithdrawalCreateRequest
 from app.services import cashback as cashback_service
+from app.services import exports as export_service
 from app.services import ledger
+from app.services import payouts as payout_service
 from app.services import withdrawals as withdrawal_service
 from app.services.audit import get_config
 
@@ -158,3 +161,29 @@ async def add_bank_account(
     except withdrawal_service.WithdrawalError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     return {"account": withdrawal_service.public_bank(bank)}
+
+
+@router.get("/cashback/export.csv")
+async def export_my_cashback(user: AuthUser = Depends(get_current_user)):
+    """Stream this user's cashback ledger as CSV. Scoped by session identity."""
+    return StreamingResponse(
+        export_service.cashback_csv(user.id),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="cashback.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/withdrawals/{request_id}/attempts")
+async def my_payout_attempts(
+    request_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+):
+    request = await db.get(withdrawal_service.WithdrawalRequest, request_id)
+    if request is None or request.user_id != user.id:
+        raise HTTPException(404, "Withdrawal request not found")
+    rows = await payout_service.list_attempts(db, request_id)
+    return {"attempts": [payout_service.public_attempt(a) for a in rows]}

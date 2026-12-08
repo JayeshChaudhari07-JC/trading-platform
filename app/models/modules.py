@@ -60,6 +60,10 @@ class Broker(Base):
     capabilities: Mapped[list | None] = mapped_column(JSON, nullable=True)
     oauth_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     api_key_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    webhook_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # HMAC secret for signed trade webhooks (Fernet ciphertext, platform-wide
+    # per broker). Never serialized.
+    webhook_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     maintenance: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
@@ -97,6 +101,13 @@ class BrokerAccount(Base):
     last_health_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_health_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_sync_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    last_sync_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Token refresh bookkeeping. ``token_expires_at`` is the credential expiry.
+    last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    refresh_locked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    refresh_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
@@ -405,6 +416,10 @@ class WithdrawalRequest(Base):
     decision_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
     payout_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
@@ -430,6 +445,13 @@ class Notification(Base):
     )
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     dedupe_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    # pending | delivered | failed | disabled (disabled = channel off/unconfigured)
+    email_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    push_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    email_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    push_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    dispatch_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True, nullable=False)
 
 
@@ -468,3 +490,130 @@ class ReconciliationItem(Base):
     # matched | unmatched | duplicate | exception
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# --------------------------------------------------------------------------- #
+# Broker trade webhooks (verified ingestion)
+# --------------------------------------------------------------------------- #
+class BrokerWebhookEvent(Base):
+    """One signed provider event, stored for replay protection and traceability."""
+
+    __tablename__ = "broker_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("broker_id", "event_id", name="uq_broker_webhook_event"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker_id: Mapped[int] = mapped_column(
+        ForeignKey("brokers.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    event_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    account_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="processed", nullable=False)
+    accepted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duplicates: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rejected: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True, nullable=False)
+
+
+# --------------------------------------------------------------------------- #
+# Payout attempts (withdrawal failure / retry state machine)
+# --------------------------------------------------------------------------- #
+class PayoutAttempt(Base):
+    __tablename__ = "payout_attempts"
+    __table_args__ = (
+        UniqueConstraint("withdrawal_id", "attempt_no", name="uq_payout_attempt_no"),
+        UniqueConstraint("idempotency_key", name="uq_payout_attempt_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    withdrawal_id: Mapped[int] = mapped_column(
+        ForeignKey("withdrawal_requests.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    # pending | sent | failed | confirmed
+    provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    requested_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# --------------------------------------------------------------------------- #
+# Disputes (referrals, commissions, withdrawals)
+# --------------------------------------------------------------------------- #
+class Dispute(Base):
+    __tablename__ = "disputes"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "subject_type", "subject_id", name="uq_dispute_subject"
+        ),
+        CheckConstraint(
+            "kind IN ('referral','commission','withdrawal')", name="ck_dispute_kind"
+        ),
+        CheckConstraint(
+            "status IN ('open','under_review','resolved','rejected')", name="ck_dispute_status"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    subject_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    reason: Mapped[str] = mapped_column(String(1000), nullable=False)
+    evidence_ref: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True, nullable=False)
+    resolution_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    resolved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Notification preferences
+# --------------------------------------------------------------------------- #
+class NotificationPreference(Base):
+    __tablename__ = "notification_preferences"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
+    )
+    in_app: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    email: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    push: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    alert_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    cashback_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    referral_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    withdrawal_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    dispute_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Audit archives (retention)
+# --------------------------------------------------------------------------- #
+class AuditArchive(Base):
+    __tablename__ = "audit_archives"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    period_start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    period_end: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    record_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_ref: Mapped[str] = mapped_column(String(300), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="archived", nullable=False)
+    # archived | verified | deleted
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True, nullable=False)

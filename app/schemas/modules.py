@@ -97,3 +97,47 @@ class ReconciliationRequest(BaseModel):
     opening_paise: int = 0
     closing_paise: int = 0
     rows: list[ReconciliationRow] = Field(min_length=1, max_length=2000)
+
+
+class WebhookSecretRequest(BaseModel):
+    secret: Optional[str] = Field(default=None, max_length=200)
+
+
+class PayoutInitiateRequest(BaseModel):
+    idempotency_key: Optional[str] = Field(default=None, max_length=160)
+
+
+class PayoutFailRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=300)
+    provider_ref: Optional[str] = Field(default=None, max_length=120)
+
+
+class PayoutReleaseRequest(BaseModel):
+    note: str = Field(min_length=3, max_length=300)
+
+
+class DisputeCreateRequest(BaseModel):
+    kind: Literal["referral", "commission", "withdrawal"]
+    subject_id: int = Field(gt=0)
+    reason: str = Field(min_length=10, max_length=1000)
+    evidence_ref: Optional[str] = Field(default=None, max_length=300)
+
+
+class DisputeReviewRequest(BaseModel):
+    status: Literal["under_review", "resolved", "rejected"]
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    in_app: Optional[bool] = None
+    email: Optional[bool] = None
+    push: Optional[bool] = None
+    alert_enabled: Optional[bool] = None
+    cashback_enabled: Optional[bool] = None
+    referral_enabled: Optional[bool] = None
+    withdrawal_enabled: Optional[bool] = None
+    dispute_enabled: Optional[bool] = None
+
+
+class RetentionArchiveRequest(BaseModel):
+    dry_run: bool = True

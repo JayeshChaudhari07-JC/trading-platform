@@ -7,6 +7,7 @@ zero, and blocked modules say why they are blocked rather than showing green.
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +20,7 @@ from app.models.modules import (
     Broker,
     BrokerAccount,
     CashbackEntry,
+    Notification,
     Partner,
     PartnerCommission,
     Referral,
@@ -39,17 +41,29 @@ from app.schemas.modules import (
     PartnerReviewRequest,
     ReconciliationRequest,
     ReferralDecisionRequest,
+    RetentionArchiveRequest,
+    PayoutFailRequest,
+    PayoutInitiateRequest,
+    PayoutReleaseRequest,
+    DisputeReviewRequest,
+    WebhookSecretRequest,
     WithdrawalDecisionRequest,
     WithdrawalPaidRequest,
 )
+from app.services import broker_sync
 from app.services import brokers as broker_service
 from app.services import cashback as cashback_service
+from app.services import disputes as dispute_service
+from app.services import exports as export_service
+from app.services import payouts as payout_service
+from app.services import retention as retention_service
 from app.services import partners as partner_service
 from app.services import reconciliation as recon_service
 from app.services import referrals as referral_service
 from app.services import withdrawals as withdrawal_service
 from app.services.audit import all_config, audit_rows, set_config
 from app.services.notifications import channels_status
+from app.services import delivery as delivery_service
 
 router = APIRouter(prefix="/api/admin", tags=["administration"])
 
@@ -684,3 +698,249 @@ async def admin_close_reconciliation(
     except recon_service.ReconciliationError as exc:
         _fail(exc)
     return {"batch": recon_service.public_batch(batch)}
+
+
+# --------------------------------------------------------------------------- #
+# CSV exports (administrator scope)
+# --------------------------------------------------------------------------- #
+def _csv_response(iterator, filename: str) -> StreamingResponse:
+    return StreamingResponse(
+        iterator,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/exports/cashback.csv")
+async def export_cashback(_admin: AuthUser = Depends(require_admin)):
+    return _csv_response(export_service.cashback_csv(None), "cashback-all.csv")
+
+
+@router.get("/exports/partner-commissions.csv")
+async def export_commissions(_admin: AuthUser = Depends(require_admin)):
+    return _csv_response(
+        export_service.partner_commissions_csv(), "partner-commissions-all.csv"
+    )
+
+
+@router.get("/exports/audit.csv")
+async def export_audit(_admin: AuthUser = Depends(require_admin)):
+    return _csv_response(export_service.audit_csv(), "audit-log.csv")
+
+
+@router.get("/exports/reconciliation.csv")
+async def export_reconciliation(
+    batch_id: int | None = None,
+    _admin: AuthUser = Depends(require_admin),
+):
+    return _csv_response(
+        export_service.reconciliation_csv(batch_id), "reconciliation-exceptions.csv"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Payout failure / retry
+# --------------------------------------------------------------------------- #
+@router.get("/withdrawals/{request_id}/attempts")
+async def admin_payout_attempts(
+    request_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin: AuthUser = Depends(require_admin),
+):
+    rows = await payout_service.list_attempts(db, request_id)
+    return {"attempts": [payout_service.public_attempt(a) for a in rows]}
+
+
+@router.post("/withdrawals/{request_id}/payout")
+async def admin_initiate_payout(
+    request_id: int,
+    payload: PayoutInitiateRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        request, attempt, created = await payout_service.initiate(
+            db, admin, request_id, payload.idempotency_key
+        )
+    except payout_service.PayoutError as exc:
+        _fail(exc)
+    return {
+        "request": withdrawal_service.public_withdrawal(request),
+        "attempt": payout_service.public_attempt(attempt),
+        "created": created,
+    }
+
+
+@router.post("/withdrawals/{request_id}/fail")
+async def admin_fail_payout(
+    request_id: int,
+    payload: PayoutFailRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        request = await payout_service.mark_failed(
+            db, admin, request_id, payload.reason, payload.provider_ref
+        )
+    except payout_service.PayoutError as exc:
+        _fail(exc)
+    return {"request": withdrawal_service.public_withdrawal(request)}
+
+
+@router.post("/withdrawals/{request_id}/release")
+async def admin_release_failed(
+    request_id: int,
+    payload: PayoutReleaseRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        request = await payout_service.release_failed(db, admin, request_id, payload.note)
+    except payout_service.PayoutError as exc:
+        _fail(exc)
+    return {"request": withdrawal_service.public_withdrawal(request)}
+
+
+# --------------------------------------------------------------------------- #
+# Broker webhook secret
+# --------------------------------------------------------------------------- #
+@router.post("/brokers/{broker_id}/webhook-secret")
+async def admin_set_webhook_secret(
+    broker_id: int,
+    payload: WebhookSecretRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        broker = await broker_sync.set_webhook_secret(db, admin, broker_id, payload.secret)
+    except broker_service.BrokerError as exc:
+        _fail(exc)
+    data = broker_service.public_broker(broker)
+    return {"broker": data, "secret_set": bool(broker.webhook_configured)}
+
+
+# --------------------------------------------------------------------------- #
+# Disputes
+# --------------------------------------------------------------------------- #
+@router.get("/disputes")
+async def admin_disputes(
+    status: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    _admin: AuthUser = Depends(require_admin),
+):
+    try:
+        rows = await dispute_service.list_all(db, status)
+    except dispute_service.DisputeError as exc:
+        _fail(exc)
+    return {
+        "disputes": [dispute_service.public_dispute(d) for d in rows],
+        "summary": await dispute_service.summary(db),
+    }
+
+
+@router.post("/disputes/{dispute_id}/review")
+async def admin_review_dispute(
+    dispute_id: int,
+    payload: DisputeReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        row = await dispute_service.review(db, admin, dispute_id, payload.status, payload.note)
+    except dispute_service.DisputeError as exc:
+        _fail(exc)
+    return {"dispute": dispute_service.public_dispute(row)}
+
+
+# --------------------------------------------------------------------------- #
+# Audit retention and archives
+# --------------------------------------------------------------------------- #
+@router.get("/audit/retention")
+async def audit_retention_plan(
+    db: AsyncSession = Depends(get_db), _admin: AuthUser = Depends(require_admin)
+):
+    return {"retention": await retention_service.plan(db)}
+
+
+@router.post("/audit/archive")
+async def audit_archive(
+    payload: RetentionArchiveRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        return await retention_service.archive(db, admin, dry_run=payload.dry_run)
+    except retention_service.RetentionError as exc:
+        _fail(exc)
+
+
+@router.get("/audit/archives")
+async def audit_archives(
+    db: AsyncSession = Depends(get_db), _admin: AuthUser = Depends(require_admin)
+):
+    rows = await retention_service.list_archives(db)
+    return {"archives": [retention_service.public_archive(a) for a in rows]}
+
+
+@router.post("/audit/archives/{archive_id}/verify")
+async def audit_archive_verify(
+    archive_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: AuthUser = Depends(require_admin),
+):
+    try:
+        return await retention_service.verify(db, admin, archive_id)
+    except retention_service.RetentionError as exc:
+        _fail(exc)
+
+
+@router.get("/audit/archives/{archive_id}/download")
+async def audit_archive_download(
+    archive_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin: AuthUser = Depends(require_admin),
+):
+    try:
+        row = await retention_service.get_archive(db, archive_id)
+        data = retention_service.read_archive(row)
+    except retention_service.RetentionError as exc:
+        _fail(exc)
+    return Response(
+        data,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{row.storage_ref.split("/")[-1]}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Notification delivery retry (all users)
+# --------------------------------------------------------------------------- #
+@router.post("/notifications/dispatch")
+async def admin_dispatch_notifications(
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+    _admin: AuthUser = Depends(require_admin),
+):
+    user_ids = (
+        await db.execute(
+            select(Notification.user_id)
+            .where(
+                Notification.email_status.in_(("pending", "failed"))
+                | Notification.push_status.in_(("pending", "failed"))
+            )
+            .distinct()
+            .limit(max(1, min(limit, 200)))
+        )
+    ).scalars().all()
+    totals = {"attempted": 0, "delivered": 0, "failed": 0, "disabled": 0, "users": len(user_ids)}
+    for user_id in user_ids:
+        result = await delivery_service.dispatch_for_user(db, user_id, 20)
+        for key in ("attempted", "delivered", "failed", "disabled"):
+            totals[key] += result[key]
+    return {"result": totals}
