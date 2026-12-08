@@ -1,7 +1,7 @@
 import { el, icon } from "../../lib/dom.js";
 import { api } from "../../lib/api.js";
 import { pageLoader } from "../../lib/data.js";
-import { demoDiagnostics, demoScan, demoCandles, demoBacktestRuns, demoPrices } from "../../lib/demo.js";
+
 import { inr, num, pct, signedInr, tone, dateTime, dateOnly, timeOnly, riskReward, prettyRuleId, relativeTime, EM_DASH } from "../../lib/format.js";
 import { card, stat, dataTag, badge, emptyState, authState, errorState, table, notice, kv, statusBadge, pnlCell, pageHead, segmented, ruleChips } from "../../ui.js";
 import { candles, levelLadder, lineChart } from "../../lib/charts.js";
@@ -257,8 +257,8 @@ export function AppScannerPage() {
 
   (async () => {
     const [diag, scan] = await Promise.all([
-      loadPage(() => api.diagnostics(), () => demoDiagnostics),
-      loadPage(() => api.signals(), () => demoScan),
+      loadPage(() => api.diagnostics(), () => null),
+      loadPage(() => api.signals(), () => null),
     ]);
     const d = diag.data;
     if (!d) { body.replaceChildren(diag.source === "auth" ? authState() : errorState(diag.error)); return; }
@@ -455,7 +455,7 @@ export function BacktestingPage() {
   const statsRow = el("div", { class: "stat-grid" });
 
   (async () => {
-    const runs = await loadPage(() => api.backtestRuns(20), () => demoBacktestRuns);
+    const runs = await loadPage(() => api.backtestRuns(20), () => null);
     const rows = runs.data || [];
 
     if (!rows.length) {
@@ -493,7 +493,7 @@ export function BacktestingPage() {
 
     const openRun = async (id) => {
       detailSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
-      const detail = await loadPage(() => api.backtestRun(id), () => demoBacktestRuns.find((r) => r.id === id) || demoBacktestRuns[0]);
+      const detail = await loadPage(() => api.backtestRun(id), () => null);
       const run = detail.data;
       if (!run) { detailSlot.replaceChildren(errorState(detail.error)); return; }
       detailSlot.replaceChildren(
@@ -568,7 +568,7 @@ export function DiagnosticsPage() {
   let expanded = new Set();
 
   (async () => {
-    const diag = await loadPage(() => api.diagnostics(), () => demoDiagnostics);
+    const diag = await loadPage(() => api.diagnostics(), () => null);
     const d = diag.data;
     if (!d) { body.replaceChildren(diag.source === "auth" ? authState() : errorState(diag.error)); return; }
 

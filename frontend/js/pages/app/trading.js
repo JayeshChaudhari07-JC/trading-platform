@@ -1,7 +1,7 @@
 import { el, icon } from "../../lib/dom.js";
 import { api } from "../../lib/api.js";
 import { pageLoader } from "../../lib/data.js";
-import { demoPortfolio, demoTradeHistory, demoPrices } from "../../lib/demo.js";
+
 import { inr, num, pct, signedInr, tone, dateOnly, dateTime, timeOnly, riskReward, EM_DASH } from "../../lib/format.js";
 import { card, stat, dataTag, badge, emptyState, authState, errorState, table, notice, kv, statusBadge, pnlCell, pctCell, pageHead, segmented } from "../../ui.js";
 import { barChart, donut, lineChart } from "../../lib/charts.js";
@@ -14,7 +14,7 @@ export function PositionsPage() {
 
   (async () => {
     const [portfolio, valuation] = await Promise.all([
-      loadPage(() => api.portfolio(), () => demoPortfolio),
+      loadPage(() => api.portfolio(), () => null),
       loadPage(() => api.portfolioValuation(), () => null),
     ]);
     const p = portfolio.data;
@@ -101,7 +101,7 @@ export function HistoryPage() {
   const tableSlot = el("div");
 
   (async () => {
-    const history = await loadPage(() => api.tradeHistory(100), () => demoTradeHistory);
+    const history = await loadPage(() => api.tradeHistory(100), () => null);
     const rows = history.data || [];
     if (history.source === "error") { body.replaceChildren(errorState(history.error)); return; }
 
@@ -177,8 +177,8 @@ export function PortfolioPage() {
 
   (async () => {
     const [portfolio, history, valuation] = await Promise.all([
-      loadPage(() => api.portfolio(), () => demoPortfolio),
-      loadPage(() => api.tradeHistory(100), () => demoTradeHistory),
+      loadPage(() => api.portfolio(), () => null),
+      loadPage(() => api.tradeHistory(100), () => null),
       loadPage(() => api.portfolioValuation(), () => null),
     ]);
     const p = portfolio.data;
@@ -377,7 +377,7 @@ export function AnalyticsPage() {
 
   (async () => {
     const [history, analytics] = await Promise.all([
-      loadPage(() => api.tradeHistory(200), () => demoTradeHistory),
+      loadPage(() => api.tradeHistory(200), () => null),
       loadPage(() => api.analyticsPerformance(), () => null),
     ]);
     const rows = (history.data || []).filter((r) => r.realized_pnl != null);

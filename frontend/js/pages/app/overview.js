@@ -1,7 +1,7 @@
 import { el, icon } from "../../lib/dom.js";
 import { api } from "../../lib/api.js";
 import { pageLoader } from "../../lib/data.js";
-import { demoScan, demoPortfolio, demoDiagnostics, demoPrices } from "../../lib/demo.js";
+
 import { inr, num, signedInr, pct, tone, dateTime, timeOnly, relativeTime, riskReward, prettyRuleId, EM_DASH } from "../../lib/format.js";
 import { card, stat, dataTag, badge, signalCard, emptyState, errorState, authState, table, notice, kv, statusBadge, pnlCell, pageHead, skeletonList } from "../../ui.js";
 import { lineChart, donut } from "../../lib/charts.js";
@@ -28,13 +28,13 @@ export function OverviewPage() {
 
   (async () => {
     const [portfolio, scan, market, prices] = await Promise.all([
-      loadPage(() => api.portfolio(), () => demoPortfolio),
-      loadPage(() => api.signals(), () => demoScan),
+      loadPage(() => api.portfolio(), () => null),
+      loadPage(() => api.signals(), () => null),
       loadPage(() => api.marketStatus(), () => ({
         is_market_open: true, is_signal_window: true, market_regime: "BULLISH",
         server_time_ist: new Date().toISOString(),
       })),
-      loadPage(() => api.prices(), () => ({ prices: demoPrices })),
+      loadPage(() => api.prices(), () => null),
     ]);
 
     const p = portfolio.data;
@@ -126,7 +126,7 @@ function nameList(names) {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function renderStats(root, { p, s, m, dayPnl, openCount, pSource, mSource = "demo" }) {
+function renderStats(root, { p, s, m, dayPnl, openCount, pSource, mSource = null }) {
   const totalPnl = p?.total_realized_pnl;
   root.replaceChildren(
     stat({
@@ -323,8 +323,8 @@ export function SignalsPage() {
   const summary = el("div", { class: "stat-grid" });
 
   (async () => {
-    const scan = await loadPage(() => api.signals(), () => demoScan);
-    const diag = await loadPage(() => api.diagnostics(), () => demoDiagnostics);
+    const scan = await loadPage(() => api.signals(), () => null);
+    const diag = await loadPage(() => api.diagnostics(), () => null);
     const s = scan.data;
 
     if (!s) { body.replaceChildren(scan.source === "auth" ? authState() : errorState(scan.error)); return; }
@@ -410,8 +410,8 @@ export function SignalDetailPage(params) {
 
   (async () => {
     const [scan, diag, history] = await Promise.all([
-      loadPage(() => api.signals(), () => demoScan),
-      loadPage(() => api.diagnostics(), () => demoDiagnostics),
+      loadPage(() => api.signals(), () => null),
+      loadPage(() => api.diagnostics(), () => null),
       loadPage(() => api.signalHistory(100), () => []),
     ]);
 
