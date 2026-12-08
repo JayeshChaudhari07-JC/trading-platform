@@ -102,7 +102,7 @@ export function SettingsPage() {
   );
 
   (async () => {
-    const res = await loadPage(() => api.preferences(), () => ({ preferences: {} }));
+    const res = await loadPage(() => api.preferences(), () => null);
     if (res.source === "auth") { body.replaceChildren(authState()); return; }
     if (res.source === "error") { body.replaceChildren(errorState(res.error, { retry: () => location.reload() })); return; }
     const prefs = res.data?.preferences || {};

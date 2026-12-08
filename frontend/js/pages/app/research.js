@@ -350,7 +350,7 @@ export function StrategyExplorerPage() {
 
   const load = async () => {
     catalogueSlot.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
-    const res = await loadPage(() => api.strategies(), () => ({ strategies: [] }));
+    const res = await loadPage(() => api.strategies(), () => null);
     const list = res.data?.strategies || [];
     if (res.source === "error" || !list.length) {
       catalogueSlot.replaceChildren(res.source === "auth" ? authState() : notice(el("span", {}, "Strategy catalogue unavailable."), "warn"));

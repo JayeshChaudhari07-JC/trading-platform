@@ -293,13 +293,15 @@ export function WatchlistPage() {
 
   const addInput = el("input", { class: "input", placeholder: "Add symbol (e.g. TCS.NS)", style: { maxWidth: "200px", height: "32px" } });
 
-  const draw = (items) => {
+  const draw = (items, source) => {
     const filtered = (items || [])
       .filter((it) => filter === "ALL" || (it.quote && (it.quote.change_pct > 0 ? "GAINER" : "LOSER") === filter))
       .filter((it) => !query || it.symbol.toLowerCase().includes(query.toLowerCase()));
     const tableSlot = el("div");
     tableSlot.replaceChildren(
-      filtered.length
+      source === "error"
+        ? errorState("The watchlist API could not be reached.", { retry: () => reload() })
+        : filtered.length
         ? table({
             columns: [
               { label: "Symbol", render: (it) => el("span", { class: "sym" }, it.symbol.replace(".NS", ""), el("small", {}, it.notes || "")) },
@@ -313,16 +315,16 @@ export function WatchlistPage() {
             ],
             rows: filtered,
           })
-        : emptyState({ title: "No watchlist items", text: "Add a symbol to start tracking quotes.", iconName: "search" }),
+        : emptyState({ title: "No watchlist items", text: "Add a symbol above to start tracking quotes.", iconName: "search" }),
     );
 
     body.replaceChildren(
       card({
         title: "Watchlist",
         subtitle: "Persisted server-side. Quotes are delayed (Yahoo Finance).",
-        source: (items && items[0]?.quote?.source) || "live",
+        source: (items && items[0]?.quote?.source) || source || "live",
         actions: [
-          el("input", { class: "input", placeholder: "Search…", style: { maxWidth: "160px", height: "32px" }, oninput: (e) => { query = e.target.value; draw(items); } }),
+          el("input", { class: "input", placeholder: "Search…", style: { maxWidth: "160px", height: "32px" }, oninput: (e) => { query = e.target.value; draw(items, source); } }),
         ],
         body: tableSlot,
         flush: true,
@@ -343,7 +345,7 @@ export function WatchlistPage() {
   const reload = async () => {
     body.replaceChildren(el("div", { class: "card" }, el("div", { class: "skeleton skeleton--block" })));
     statsRow.replaceChildren(el("div", { class: "skeleton skeleton--block" }));
-    const res = await loadPage(() => api.watchlistQuotes(), () => ({ items: [] }));
+    const res = await loadPage(() => api.watchlistQuotes(), () => null);
     const items = res.data?.items || [];
     const gainers = items.filter((it) => (it.quote?.change_pct || 0) > 0).length;
     const losers = items.filter((it) => (it.quote?.change_pct || 0) < 0).length;
@@ -353,12 +355,10 @@ export function WatchlistPage() {
       stat({ label: "Declining", value: String(losers), meta: "last candle", source: res.source }),
       stat({ label: "Unchanged", value: String(items.length - gainers - losers), meta: "flat", source: res.source }),
     );
-    if (res.source === "error" || !items.length) {
-      body.replaceChildren(res.source === "auth" ? authState() : (items.length ? null : emptyState({ title: "Watchlist empty", text: "Add a symbol to start tracking.", iconName: "search" })));
-      if (items.length) draw(items);
-      return;
-    }
-    draw(items);
+    // The card (and its add form) is rendered for every outcome, so an empty
+    // watchlist is not a dead end and an API failure is not shown as "empty".
+    if (res.source === "auth") { body.replaceChildren(authState()); return; }
+    draw(items, res.source);
   };
 
   setTimeout(reload);

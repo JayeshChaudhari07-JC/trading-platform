@@ -30,10 +30,7 @@ export function OverviewPage() {
     const [portfolio, scan, market, prices] = await Promise.all([
       loadPage(() => api.portfolio(), () => null),
       loadPage(() => api.signals(), () => null),
-      loadPage(() => api.marketStatus(), () => ({
-        is_market_open: true, is_signal_window: true, market_regime: "BULLISH",
-        server_time_ist: new Date().toISOString(),
-      })),
+      loadPage(() => api.marketStatus(), () => null),
       loadPage(() => api.prices(), () => null),
     ]);
 
@@ -182,7 +179,7 @@ function renderScanNote(root, s, source) {
 }
 
 function renderSignals(root, s, source) {
-  if (!s) { root.replaceChildren(el("div", { style: { padding: "16px" } }, authState())); return; }
+  if (!s) { root.replaceChildren(el("div", { style: { padding: "16px" } }, unloadedState(source))); return; }
   const signals = (s.signals || []).slice(0, 4);
   if (!signals.length) {
     root.replaceChildren(emptyState({
@@ -198,7 +195,7 @@ function renderSignals(root, s, source) {
 function renderActivity(root, closed, p, source) {
   const head = el("div", { class: "row-between", style: { marginBottom: "10px" } },
     el("span", { class: "xs dim" }, "Closed today"), dataTag(source));
-  if (!p) { root.replaceChildren(head, authState()); return; }
+  if (!p) { root.replaceChildren(head, unloadedState(source)); return; }
   if (!closed.length) {
     root.replaceChildren(head, emptyState({ title: "No closed positions today", text: "Trades closed by target, stop or end-of-day square-off will appear here.", iconName: "clock" }));
     return;
@@ -219,7 +216,7 @@ function renderActivity(root, closed, p, source) {
 }
 
 function renderMarket(root, m, source, s, scanSource) {
-  if (!m) { root.replaceChildren(authState()); return; }
+  if (!m) { root.replaceChildren(unloadedState(source)); return; }
   root.replaceChildren(
     el("div", { class: "row-between", style: { marginBottom: "12px" } },
       el("div", { class: "row" },
@@ -247,7 +244,7 @@ function renderMarket(root, m, source, s, scanSource) {
 }
 
 function renderRisk(root, p, source) {
-  if (!p) { root.replaceChildren(authState()); return; }
+  if (!p) { root.replaceChildren(unloadedState(source)); return; }
   const open = p.open_positions || [];
   const totalRisk = open.reduce((sum, pos) => {
     const perUnit = pos.entry_price - pos.stop_loss;
@@ -286,7 +283,7 @@ function renderUniverse(root, prices, source) {
 }
 
 function renderTiers(root, s, source) {
-  if (!s) { root.replaceChildren(authState()); return; }
+  if (!s) { root.replaceChildren(unloadedState(source)); return; }
   const institutional = (s.signals || []).length;
   const developing = (s.developing_signals || []).length;
   const total = s.total_scanned || 0;
@@ -306,6 +303,14 @@ function renderTiers(root, s, source) {
     ),
     el("div", { style: { marginTop: "10px" } }, dataTag(source)),
   );
+}
+
+/* A section with no data must name why: a failed request is not a sign-in
+   problem, and neither is ever described as a demo fixture. */
+function unloadedState(source) {
+  return source === "auth"
+    ? authState()
+    : errorState("This section could not reach the backend.", { retry: () => location.reload() });
 }
 
 function legendRow(color, label, value) {
@@ -412,7 +417,7 @@ export function SignalDetailPage(params) {
     const [scan, diag, history] = await Promise.all([
       loadPage(() => api.signals(), () => null),
       loadPage(() => api.diagnostics(), () => null),
-      loadPage(() => api.signalHistory(100), () => []),
+      loadPage(() => api.signalHistory(100), () => null),
     ]);
 
     const pool = [...(scan.data?.signals || []), ...(scan.data?.developing_signals || [])];
