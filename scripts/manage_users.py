@@ -12,6 +12,9 @@ Examples
     # Promote an existing, already-registered account to administrator
     python scripts/manage_users.py promote trader@example.com
 
+    # Disable an account and revoke all of its active sessions
+    python scripts/manage_users.py deactivate trader@example.com
+
     # Create an administrator. The password is read from a prompt or stdin;
     # there is no built-in or default password.
     python scripts/manage_users.py create-admin ops@example.com
@@ -50,6 +53,7 @@ from app.services.accounts import (  # noqa: E402
     get_user_by_email,
     issue_password_reset_token,
     register_user,
+    set_user_active,
 )
 from app.services.mailer import build_reset_link  # noqa: E402
 
@@ -96,6 +100,13 @@ async def cmd_promote(args) -> None:
         user.is_active = True
         await db.commit()
         print(f"{user.email} is now an active administrator.")
+
+
+async def cmd_deactivate(args) -> None:
+    async with AsyncSessionLocal() as db:
+        user = await _find_user(db, args.email)
+        await set_user_active(db, user, False)
+        print(f"{user.email} is now disabled and all sessions were revoked.")
 
 
 async def _read_password(from_stdin: bool) -> str:
@@ -188,6 +199,13 @@ def main() -> None:
     p = sub.add_parser("promote", help="Promote an existing account to administrator")
     p.add_argument("email")
     p.set_defaults(func=cmd_promote)
+
+    p = sub.add_parser(
+        "deactivate",
+        help="Disable an account and revoke all of its active sessions",
+    )
+    p.add_argument("email")
+    p.set_defaults(func=cmd_deactivate)
 
     p = sub.add_parser("create-admin", help="Create an administrator (no default password)")
     p.add_argument("email")
