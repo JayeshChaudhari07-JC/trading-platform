@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from app.api import (
     auth, signals, prices, portfolio, backtest, shadow_ledger, analytics, market,
     indicators, watchlist, strategies, alerts, admin,
-    brokers, finance, growth, notifications, admin_modules, disputes,
+    brokers, finance, growth, notifications, admin_modules, disputes, cron,
 )
 
 api_router = APIRouter()
@@ -25,3 +25,4 @@ api_router.include_router(growth.router)
 api_router.include_router(notifications.router)
 api_router.include_router(admin_modules.router)
 api_router.include_router(disputes.router)
+api_router.include_router(cron.router)

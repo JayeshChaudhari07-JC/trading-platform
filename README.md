@@ -32,6 +32,29 @@ If it doesn't, either update it manually there, or redeploy via
 over management of that service going forward. Also verify **Environment
 → DATABASE_URL** matches your Postgres add-on's actual connection string.
 
+### Live data and the external scan trigger
+
+Live quotes and 15m candles come from Yahoo Finance (no API key needed; the
+`/api/market/quote/<symbol>` response is tagged `source: live`). The scanner
+runs every `SCAN_INTERVAL_MINUTES` during NSE market hours (Mon-Fri,
+09:15-15:30 IST).
+
+Render's free web instance sleeps after about 15 minutes without traffic, and
+a sleeping instance cannot run its in-process scheduler. To wake it at market
+open, set `SCAN_CRON_SECRET` on the service and have an external cron call:
+
+```
+POST https://<your-host>/api/cron/scan
+X-Cron-Secret: <SCAN_CRON_SECRET>
+```
+
+Schedule it every 5 minutes on weekdays from 09:15 to 15:30 IST, with a
+timeout of at least 60 seconds (the first call wakes the instance). The
+dashboard's "Scan now" button (`POST /api/signals/scan-now`) still works for
+signed-in users. When `SCAN_CRON_SECRET` is unset, `/api/cron/scan` returns
+404. A successful call returns only a short summary (status, market session,
+counts), never account data.
+
 ### Backtest API (new)
 
 ```

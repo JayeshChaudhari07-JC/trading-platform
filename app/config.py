@@ -127,6 +127,11 @@ class Settings(BaseSettings):
     SCAN_INTERVAL_MINUTES: int = 5
     DEFAULT_VIRTUAL_CAPITAL: float = 500_000.0
 
+    # Shared secret for the external cron scanner trigger
+    # (POST /api/cron/scan, header X-Cron-Secret). When unset, the endpoint
+    # returns 404 and the in-process scheduler is the only trigger.
+    SCAN_CRON_SECRET: str | None = None
+
     @model_validator(mode="after")
     def _validate_scan_interval(self):
         # CronTrigger's minute field only accepts 1..59 for */N steps.

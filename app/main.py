@@ -227,6 +227,14 @@ async def require_authenticated_session(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    # External cron scanner trigger: authenticated by the shared secret header
+    # inside the route, not by a browser session or an Origin header. Arrives
+    # with no Origin, so it bypasses the CSRF origin check as well.
+    if path == "/api/cron/scan":
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     # 1. CSRF: every state-changing request must come from this exact origin.
     if request.method not in ("GET", "HEAD", "OPTIONS") and not is_same_origin(
         request.headers.get("origin"),
