@@ -301,6 +301,43 @@ async def require_authenticated_session(request: Request, call_next):
     return response
 
 
+# The SPA loads only same-origin scripts, styles, fonts and API calls, so a
+# strict 'self' policy works without 'unsafe-inline' or 'unsafe-eval'. data: is
+# allowed for images because the favicon and CSS icons are inline data URIs.
+CONTENT_SECURITY_POLICY = "; ".join([
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    # Browsers ignore HSTS on plain HTTP, so this is safe for local dev and
+    # takes effect only once the site is served over HTTPS.
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+# Registered after require_authenticated_session, so Starlette runs it as the
+# outermost middleware and every response (including 401/403/404/static) gets
+# the headers.
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_page():
     """Serves the SPA shell (sign-in view is client-side)."""
